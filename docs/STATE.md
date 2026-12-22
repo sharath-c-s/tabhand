@@ -1,6 +1,6 @@
 # State
 
-Branch at last update: `feat/lightweight-cli`. Last update: 2026-12-22.
+Branch at last update: `main`. Last update: 2026-12-22.
 
 ## Shipped
 
@@ -19,7 +19,7 @@ Branch at last update: `feat/lightweight-cli`. Last update: 2026-12-22.
 
 ## In flight
 
-- Nothing. Branch `feat/lightweight-cli` is deployed locally (daemon restarted, extensions reloaded remotely 2026-12-22) and not pushed.
+- Nothing. Public on GitHub since 2026-12-22 (main starts from one fresh commit).
 
 ## Open threads
 

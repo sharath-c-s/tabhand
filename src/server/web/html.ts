@@ -117,7 +117,7 @@ export function htmlToText(html: string): HtmlText {
   let bulletIndent = "";
   let listIndent = "";
   /** Rebuilds the line prefixes; called only when a list or quote level changes, not per line. */
-  function depthChanged(): void {
+  function rebuildPrefixes(): void {
     const lists = Math.min(listDepth, MAX_RENDER_DEPTH);
     quotePrefix = "> ".repeat(Math.min(quote, MAX_RENDER_DEPTH));
     bulletIndent = "  ".repeat(Math.max(0, lists - 1));
@@ -203,14 +203,14 @@ export function htmlToText(html: string): HtmlText {
         } else if (name === "ul" || name === "ol") {
           flush();
           listDepth++;
-          depthChanged();
+          rebuildPrefixes();
         } else if (name === "li") {
           flush();
           bullet = "- ";
         } else if (name === "blockquote") {
           flush();
           quote++;
-          depthChanged();
+          rebuildPrefixes();
         } else if (name === "br") flush();
         else if (name === "code") line += "`";
         else if (BLOCK.has(name)) flush();
@@ -257,11 +257,11 @@ export function htmlToText(html: string): HtmlText {
         } else if (name === "ul" || name === "ol") {
           flush();
           listDepth = Math.max(0, listDepth - 1);
-          depthChanged();
+          rebuildPrefixes();
         } else if (name === "blockquote") {
           flush();
           quote = Math.max(0, quote - 1);
-          depthChanged();
+          rebuildPrefixes();
         } else if (name === "code") line += "`";
         else if (name === "li" || BLOCK.has(name)) flush();
         if ((name === "main" || name === "article") && regionDepth > 0 && --regionDepth === 0) regions.push({ start: regionStart, end: out.length });

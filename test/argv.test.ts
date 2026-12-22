@@ -32,6 +32,16 @@ describe("cli argv", () => {
     expect(() => parseArgv(["act", "work:4"])).toThrow(/at least one step/);
   });
 
+  it("search joins words into one query and takes --limit; config takes get, set, list", () => {
+    expect(parseArgv(["search", "rust", "async", "traits", "--limit", "3"])).toEqual({ verb: "search", args: { query: "rust async traits", limit: 3 } });
+    expect(() => parseArgv(["search"])).toThrow(/needs a query/);
+    expect(parseArgv(["config", "get", "search.backend"])).toEqual({ verb: "config", args: { action: "get", key: "search.backend" } });
+    expect(parseArgv(["config", "set", "search.backend", "brave"])).toEqual({ verb: "config", args: { action: "set", key: "search.backend", value: "brave" } });
+    expect(parseArgv(["config", "list"])).toEqual({ verb: "config", args: { action: "list" } });
+    expect(() => parseArgv(["config", "set", "k"])).toThrow(/takes 2 arguments/);
+    expect(() => parseArgv(["config"])).toThrow(/get, set or list/);
+  });
+
   it("shot, reload-extension and watch map to verbs", () => {
     expect(parseArgv(["shot", "h:1"])).toEqual({ verb: "shot", args: { handle: "h:1" } });
     expect(parseArgv(["reload-extension", "--profile", "p"])).toEqual({ verb: "admin", args: { action: "reload_extension", profile: "p" } });

@@ -4,8 +4,8 @@ import { VERSION } from "../../shared/build-id.js";
 import { BLOCK_COOLDOWN_MS, RETRY_CAP_MS, errorForStatus, isChallenge, isEmptyShell, isLoginRedirect } from "./classify.js";
 import { isReddit, matchFast } from "./fast.js";
 import type { FastPlan } from "./fast.js";
-import { WebError } from "./errors.js";
-import type { WebCode } from "./errors.js";
+import { WebError } from "./web-error.js";
+import type { WebCode } from "./web-error.js";
 import { guardUrl } from "./guard.js";
 import type { Lookup } from "./guard.js";
 import { htmlToText } from "./html.js";
@@ -71,11 +71,11 @@ const TEXT_TYPE = /^(?:text\/[\w.+-]+|application\/(?:json|xml|xhtml\+xml)|appli
 const FAST_TYPE = /^application\/vnd\.github(?:\.[\w-]+)*(?:\+json)?$/;
 
 /** Failures that carry no WebError: a deadline is a timeout, anything else is a network failure named by its errno code only, never its message. */
-function netError(e: unknown, deadline: AbortSignal): WebError {
+function toWebError(e: unknown, deadline: AbortSignal): WebError {
   if (e instanceof WebError) return e;
   if (deadline.aborted) return new WebError("TIMEOUT");
   const code = (e as { code?: unknown } | null)?.code;
-  return new WebError("UNREACHABLE", undefined, undefined, undefined, typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : undefined);
+  return new WebError("UNREACHABLE", { detail: typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : undefined });
 }
 
 /** Remembers which host a cooldown belongs to. */
@@ -157,7 +157,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     if (until === undefined) return;
     const left = until - deps.now();
     if (left <= 0) cooldowns.delete(host);
-    else throw new WebError("COOLDOWN", undefined, Math.ceil(left / 1000));
+    else throw new WebError("COOLDOWN", { retryInS: Math.ceil(left / 1000) });
   };
 
   async function readAll(body: AsyncIterable<Uint8Array>, hop: AbortController, deadline: AbortSignal): Promise<Uint8Array> {
@@ -174,7 +174,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       await raceAbort(drain(), deadline);
     } catch (e) {
       hop.abort();
-      throw netError(e, deadline);
+      throw toWebError(e, deadline);
     }
     return Buffer.concat(chunks);
   }
@@ -193,7 +193,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
           deadline.signal,
         );
       } catch (e) {
-        throw netError(e, deadline.signal);
+        throw toWebError(e, deadline.signal);
       }
       const loc = res.headers["location"];
       if ([301, 302, 303, 307, 308].includes(res.status) && loc) {
@@ -208,7 +208,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       }
       if (fast && res.status === 403 && res.headers["x-ratelimit-remaining"] === "0") {
         const reset = Number(res.headers["x-ratelimit-reset"]) * 1000 - deps.now();
-        throw attachHost(new WebError("RATE_LIMITED", Number.isFinite(reset) && reset > 0 ? Math.min(reset, RETRY_CAP_MS) : BLOCK_COOLDOWN_MS), url);
+        throw attachHost(new WebError("RATE_LIMITED", { cooldownMs: Number.isFinite(reset) && reset > 0 ? Math.min(reset, RETRY_CAP_MS) : BLOCK_COOLDOWN_MS }), url);
       }
       const bad = errorForStatus(res.status, res.headers, deps.now());
       const ctype = (res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
@@ -223,7 +223,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       if (fast) return ok(raw);
       if (html) {
         const page = htmlToText(raw);
-        if (isChallenge(res.status, res.headers, raw, page.title)) throw attachHost(new WebError("BLOCKED", BLOCK_COOLDOWN_MS), url);
+        if (isChallenge(res.status, res.headers, raw, page.title)) throw attachHost(new WebError("BLOCKED", { cooldownMs: BLOCK_COOLDOWN_MS }), url);
         if (bad) throw attachHost(bad, url);
         if (isEmptyShell(raw.length, page.text)) throw new WebError("EMPTY");
         return ok(page.text);
@@ -283,7 +283,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       const hint = e.hint ?? plan?.hints?.[e.code as "NOT_FOUND"];
       return { ok: false, code: e.code, line: errorLine(e.code, start.href, { retryInS: e.retryInS, hint, detail: e.detail }) };
     };
-    if (isReddit(start.hostname)) return fail(new WebError("BLOCKED", undefined, undefined, REDDIT_HINT));
+    if (isReddit(start.hostname)) return fail(new WebError("BLOCKED", { hint: REDDIT_HINT }));
     try {
       return await limit(start.hostname, async () => {
         const ac = new AbortController();

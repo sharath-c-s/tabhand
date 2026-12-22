@@ -1,6 +1,6 @@
 /** SSRF guard for `read <url>`: shape checks and public-address checks. */
 import { isIP } from "node:net";
-import { WebError } from "./errors.js";
+import { WebError } from "./web-error.js";
 
 /** The checked IP the socket must connect to. */
 export interface PinnedAddress {

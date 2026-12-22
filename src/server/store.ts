@@ -41,6 +41,10 @@ export interface Store {
   matchRoute(url: string): Route | undefined;
   defaultProfile(): string | undefined;
   setDefaultProfile(profile: string | undefined): void;
+  /** A raw settings row. Callers own the key names; `default_profile` is also stored here. */
+  getSetting(key: string): string | undefined;
+  /** Undefined deletes the row. */
+  setSetting(key: string, value: string | undefined): void;
   addHistory(row: HistoryInput): void;
   history(opts?: { limit?: number; find?: string }): HistoryRow[];
   counts(): { routes: number; history: number };
@@ -141,6 +145,11 @@ export async function openStore(path: string, load: typeof loadSqlite = loadSqli
     setDefaultProfile(profile) {
       if (profile === undefined) db.prepare("DELETE FROM settings WHERE key = 'default_profile'").run();
       else db.prepare("INSERT INTO settings (key, value) VALUES ('default_profile', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(profile.toLowerCase());
+    },
+    getSetting: (key) => (db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined)?.value,
+    setSetting(key, value) {
+      if (value === undefined) db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+      else db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
     },
     addHistory(r) {
       db.exec("BEGIN");

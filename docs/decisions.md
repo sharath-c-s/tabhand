@@ -14,7 +14,7 @@ Rejected: debugger for every act (banner, slower). DOM only (fails on controlled
 
 ## CLI first, five verbs plus a 6-tool MCP facade (2026-12-22)
 
-Decision: agents use `tabs`, `open`, `read`, `act`, `shot` and `admin`, as a CLI over `POST /rpc` or as 6 MCP tools with the same fields.
+Decision: agents use `tabs`, `open`, `read`, `act`, `shot`, `search` and `admin`, as a CLI over `POST /rpc` or as 6 MCP tools with the same fields (`admin` is CLI and `/rpc` only, so `search` fits in six tools).
 Why: 17 tools and pretty JSON cost many tokens per session. A CLI with compact text output is the lightest interface.
 Rejected: keeping 17 tools. CLI only with no MCP (some clients need MCP, so the facade stays until phase 5).
 

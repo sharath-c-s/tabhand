@@ -450,10 +450,11 @@ describe("mcp tools", () => {
     return c;
   }
 
-  it("lists exactly the six tools", async () => {
+  it("lists exactly the six tools: search is in, admin is not", async () => {
     const c = await client(await start());
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["act", "admin", "open", "read", "shot", "tabs"]);
+    expect(names).toEqual(["act", "open", "read", "search", "shot", "tabs"]);
+    expect(names).not.toContain("admin");
   });
 
   it("returns 'extension not connected' when no extension is connected", async () => {

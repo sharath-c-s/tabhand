@@ -1,5 +1,5 @@
 /** Block detection. It only labels a response; nothing here retries, changes identity or solves a challenge. */
-import { WebError } from "./errors.js";
+import { WebError } from "./web-error.js";
 
 export const BLOCK_COOLDOWN_MS = 10 * 60_000;
 export const RETRY_CAP_MS = 60 * 60_000;
@@ -26,9 +26,9 @@ export function retryAfterMs(value: string | undefined, now: number): number {
 
 /** Error for a response status, or undefined for a status that is fine to read. */
 export function errorForStatus(status: number, headers: Record<string, string>, now: number): WebError | undefined {
-  if (status === 429) return new WebError("RATE_LIMITED", retryAfterMs(headers["retry-after"], now));
+  if (status === 429) return new WebError("RATE_LIMITED", { cooldownMs: retryAfterMs(headers["retry-after"], now) });
   if (status === 401 || status === 407) return new WebError("NEED_LOGIN");
-  if (status === 403 || status === 503) return new WebError("BLOCKED", BLOCK_COOLDOWN_MS);
+  if (status === 403 || status === 503) return new WebError("BLOCKED", { cooldownMs: BLOCK_COOLDOWN_MS });
   if (status === 404 || status === 410) return new WebError("NOT_FOUND");
   if (status >= 400) return new WebError("BLOCKED");
   return undefined;

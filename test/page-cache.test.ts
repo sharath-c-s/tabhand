@@ -64,4 +64,3 @@ describe("diff baselines", () => {
     expect(last).toBe("no change");
   });
 });
-

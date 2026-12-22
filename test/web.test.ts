@@ -455,6 +455,27 @@ describe("html emitter limits", () => {
     expect(text.endsWith("[cut: page has too many elements or nests too deeply]")).toBe(true);
   });
 
+  // htmlparser2 12: Parser.pause sets tokenizer.running = false (Tokenizer.js:190), the parse loop checks it per character (Tokenizer.js:813), and Tokenizer.end skips finish and so onend and the closing callbacks (Tokenizer.js:186-189). The halted flag covers the callbacks of the step that called pause.
+  it("the element budget ends parsing with no further callbacks: the 200001st element and everything after are gone", () => {
+    const within = htmlToText("<p>x</p>".repeat(199_999) + "<p>SENTINEL</p>");
+    expect(within.truncated).toBe(false);
+    expect(within.text).toContain("SENTINEL");
+    const over = htmlToText("<p>x</p>".repeat(200_000) + "<p>SENTINEL</p><p>SENTINEL2</p>");
+    expect(over.truncated).toBe(true);
+    expect(over.text).not.toContain("SENTINEL");
+    expect(over.text.split("\n").filter((l) => l === "x")).toHaveLength(200_000);
+  });
+
+  it("the depth 4096 hard stop ends parsing: text after the cut is gone, text before it stays", () => {
+    const cut = htmlToText("<p>before</p>" + "<div>".repeat(4096) + "<p>deep</p>" + "</div>".repeat(4096) + "<p>SENTINEL</p>");
+    expect(cut.truncated).toBe(true);
+    expect(cut.text).toContain("before");
+    expect(cut.text).not.toContain("SENTINEL");
+    const ok = htmlToText("<p>before</p>" + "<div>".repeat(4094) + "<p>deep</p>" + "</div>".repeat(4094) + "<p>SENTINEL</p>");
+    expect(ok.truncated).toBe(false);
+    expect(ok.text).toContain("SENTINEL");
+  });
+
   it("caps rendered list depth at 8 and quote depth at 8", () => {
     const lists = htmlToText("<ul>".repeat(40) + "<li>deep</li>" + "</ul>".repeat(40)).text;
     expect(lists).toBe(`${"  ".repeat(7)}- deep`);

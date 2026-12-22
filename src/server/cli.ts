@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { defaultConfigDir } from "../shared/config-dir.js";
 import { DEFAULT_MCP_PORT } from "../shared/constants.js";
 import { exitCodeFor, parseArgv } from "./argv.js";
+import { quietOnEpipe } from "./epipe.js";
 import { pathLine, setupSteps } from "./setup.js";
 
 const DAEMON_COMMANDS = new Set(["serve", "install", "pair-code", "mcp-token"]);
@@ -62,6 +63,7 @@ async function doctor(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  quietOnEpipe(process.stdout, (code) => process.exit(code));
   const cmd = process.argv[2];
   if (cmd && DAEMON_COMMANDS.has(cmd)) {
     // the server bundle reads process.argv[2] itself; a variable specifier keeps the bundler from inlining it

@@ -83,12 +83,15 @@ export function diffLines(before: string, after: string): string {
   return out.length ? out.join("\n") : NO_CHANGE;
 }
 
-/** One page of `text` from offset `from`, cut at a line end when possible; `next` is the offset for the following page. */
+/** One page of `text` from offset `from`, cut at a line end when that keeps at least half the window, else at a space, else hard; `next` is the offset for the following page. */
 export function sliceText(text: string, from: number, max: number): { body: string; next?: number } {
   if (from + max >= text.length) return { body: text.slice(from) };
   const slice = text.slice(from, from + max);
   const nl = slice.lastIndexOf("\n");
-  if (nl > 0) return { body: slice.slice(0, nl), next: from + nl + 1 };
+  if (nl > 0 && nl >= max / 2) return { body: slice.slice(0, nl), next: from + nl + 1 };
+  // the last line break is too early (one long paragraph): cut at the last whitespace, so a page is not reduced to its first heading
+  const ws = slice.search(/\s\S*$/);
+  if (ws > 0) return { body: slice.slice(0, ws), next: from + ws + 1 };
   return { body: slice, next: from + max };
 }
 

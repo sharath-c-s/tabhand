@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 /** Hub + HTTP on port 0 with a fake extension that answers tabs_list. */
-async function stack(tabs: unknown[] = [{ id: 1, url: "https://a.test" }], log?: (m: string) => void) {
+async function stack(tabs: unknown[] = [{ id: 1, url: "https://a.test" }], log?: (m: string) => void, answer?: (method: string) => unknown) {
   const configDir = join(mkdtempSync(join(tmpdir(), "tabhand-http-")), "cfg");
   const token = loadOrCreateToken(configDir);
   const bridge: Bridge = await startBridge({ secret: CODE, port: 0 });
@@ -44,7 +44,7 @@ async function stack(tabs: unknown[] = [{ id: 1, url: "https://a.test" }], log?:
     if (m.type === "challenge") {
       ws.send(JSON.stringify({ type: "auth", clientProof: hmac("client:" + m.serverNonce) }));
     } else if (m.method) {
-      ws.send(JSON.stringify({ id: m.id, result: tabs }));
+      ws.send(JSON.stringify({ id: m.id, result: answer ? answer(m.method) : tabs }));
     }
   });
   const ready = new Promise<void>((res) => ws.on("message", (d) => JSON.parse(d.toString()).type === "ready" && res()));
@@ -228,6 +228,23 @@ describe("/rpc", () => {
     expect(bad).toEqual({ status: 200, failed: "1" });
     const good = await headersOf(http.port, auth, { verb: "act", args: { handle: "work:1", steps: ["click e1"] } });
     expect(good).toEqual({ status: 200, failed: undefined });
+  });
+
+  it("admin stays on /rpc after it left the MCP tools: doctor, watch and reload_extension", async () => {
+    const { http, token } = await stack([{ id: 1, title: "Hi", url: "https://a.test", active: true }], undefined, (method) =>
+      method === "observe" ? { tabId: 1, url: "https://a.test", console: [{ level: "error", text: "boom" }], network: [], dropped: { console: 0, network: 0 } } : method === "tabs_list" ? [{ id: 1, title: "Hi", url: "https://a.test", active: true }] : {},
+    );
+    const h = { host: `127.0.0.1:${http.port}`, authorization: `Bearer ${token}` };
+    const doctor = await post(http.port, h, { verb: "admin", args: { action: "doctor" } });
+    expect(doctor.status).toBe(200);
+    expect(doctor.body).toContain("work");
+    const watch = await post(http.port, h, { verb: "admin", args: { action: "watch", handle: "work:1", ms: 100 } });
+    expect(watch.body).toContain("console error boom");
+    const reload = await post(http.port, h, { verb: "admin", args: { action: "reload_extension" } });
+    expect(reload.status).toBe(200);
+    expect(reload.body).toContain("reload requested");
+    const mcp = await mcpClient(new URL(`http://127.0.0.1:${http.port}/mcp`), token);
+    expect((await mcp.listTools()).tools.map((t) => t.name)).not.toContain("admin");
   });
 
   it("answers 400 for bad json, an unknown verb or bad args, and GET is 405", async () => {

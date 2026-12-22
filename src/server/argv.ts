@@ -5,10 +5,12 @@ export const USAGE = `usage: tabhand <command>
   read <h|url> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
   act <h> <step>... [--timeout ms]
   shot <h>
+  search <query...> [--limit n]
   reload-extension [--profile p]
   watch <h> [--ms n] [--reload-page] [--all]
   route add <pattern> <profile> | rm <pattern> | list | default <profile> | default --clear
   history [--limit n] [--find s]
+  config get <key> | set <key> <value> | list
   doctor
   setup <dia|chrome|brave|firefox|safari>
   serve | install | pair-code | mcp-token`;
@@ -60,6 +62,25 @@ const SPECS: Record<string, CommandSpec> = {
     },
   },
   shot: { verb: "shot", flags: {}, pos: (p) => (exactly(1, "shot", p), { handle: p[0] }) },
+  search: {
+    verb: "search",
+    flags: { limit: "num" },
+    pos: (p) => {
+      if (p.length < 1) throw new Error("search needs a query");
+      return { query: p.join(" ") };
+    },
+  },
+  config: {
+    verb: "config",
+    flags: {},
+    pos: (p) => {
+      const [action, ...r] = p;
+      if (action === "get") return (exactly(1, "config get", r), { action, key: r[0] });
+      if (action === "set") return (exactly(2, "config set", r), { action, key: r[0], value: r[1] });
+      if (action === "list") return (exactly(0, "config list", r), { action });
+      throw new Error("config needs get, set or list");
+    },
+  },
   "reload-extension": {
     verb: "admin",
     flags: { profile: "str" },

@@ -9,12 +9,14 @@ import { DEFAULT_CAPS, normalizeCaps } from "../shared/caps.js";
 import type { Caps } from "../shared/caps.js";
 import type { Method } from "../shared/protocol.js";
 import type { Driver } from "./bridge.js";
+import { CONFIG_KEYS, maskSecret } from "./config-keys.js";
 import { createPageCache } from "./page-cache.js";
 import { NO_CHANGE, clip, diffLines, filterLines, sliceText, parseStep, renderForm, shortOutline, shortRef } from "./render.js";
 import type { FormField, Step } from "./render.js";
 import type { Store } from "./store.js";
 import { readUpload } from "./upload.js";
 import type { WebDeps, WebOutcome } from "./web/index.js";
+import type { SearchDeps, SearchItem, SearchOutcome } from "./web/search.js";
 
 const READ_TIMEOUT_MS = 30_000;
 const ACT_TIMEOUT_MS = 30_000;
@@ -46,7 +48,7 @@ function pruneShots(dir: string): void {
 }
 
 /** Marks page-derived text as data; the closing tag is defanged (case and whitespace variants too) so page text cannot break out. */
-export function wrapUntrusted(tabId: number | "*" | "web", url: string, text: string): string {
+export function wrapUntrusted(tabId: number | "*" | "web" | "search", url: string, text: string): string {
   const safe = text.replace(/<\s*\/\s*untrusted-page-content/gi, "<\\/untrusted-page-content");
   const attr = url.replace(/["<>]/g, (c) => encodeURIComponent(c));
   return `<untrusted-page-content tab="${tabId}" url="${attr}">\n${WARNING}\n${safe}\n</untrusted-page-content>`;
@@ -82,6 +84,10 @@ export const verbShapes = {
     timeout: z.number().int().positive().max(WAIT_MAX_MS).optional().describe("ms for wait steps"),
   },
   shot: { handle: z.string() },
+  search: {
+    query: z.string().min(1).max(500),
+    limit: z.number().int().min(1).max(10).optional().describe("results, default 5"),
+  },
   admin: {
     action: z.enum(["reload_extension", "watch", "doctor"]),
     handle: z.string().optional().describe("tab to watch"),
@@ -102,6 +108,7 @@ const storeShapes = {
     clear: z.boolean().optional(),
   },
   history: { limit: z.number().int().positive().max(1000).optional(), find: z.string().optional() },
+  config: { action: z.enum(["get", "set", "list"]), key: z.string().optional(), value: z.string().optional() },
 } as const;
 type StoreVerb = keyof typeof storeShapes;
 const isStoreVerb = (v: string): v is StoreVerb => Object.hasOwn(storeShapes, v);
@@ -184,6 +191,8 @@ export interface VerbsOptions {
   log?: (msg: string) => void;
   /** Test seams for `read <url>`: DNS, transport and clock. */
   webDeps?: Partial<WebDeps>;
+  /** Test seam for `search`: fetch and limits. Settings always come from the store. */
+  searchDeps?: Partial<SearchDeps>;
 }
 
 /** What a verb call tells the history; filled in by the handlers as they learn it. */
@@ -378,6 +387,23 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
   /** Dynamic on purpose: the web module and its HTML parser load on the first URL read, so idle memory and startup stay as they were. */
   const loadWeb = (): Promise<(url: string) => Promise<WebOutcome>> =>
     (webReader ??= import("./web/index.js").then((m) => m.createWebReader(opts.webDeps)));
+
+  let searcher: Promise<{ run: (q: string, limit?: number) => Promise<SearchOutcome>; render: (items: SearchItem[]) => string }> | undefined;
+  /** Dynamic on purpose, like the web reader: the search module loads on the first search. */
+  const loadSearch = () =>
+    (searcher ??= import("./web/search.js").then((m) => ({ run: m.createSearch({ setting: (k) => store?.getSetting(k), ...opts.searchDeps }), render: m.renderSearch })));
+
+  async function search(a: Args<"search">): Promise<string | Outcome> {
+    // history keeps the verb and the outcome only, never the query text
+    noteHistory({ profile: "web" });
+    const s = await loadSearch();
+    const r = await s.run(a.query, a.limit);
+    if (!r.ok) {
+      noteHistory({ error: r.code });
+      return { text: r.line, failed: true };
+    }
+    return wrapUntrusted("search", "", s.render(r.items));
+  }
 
   /** Opens url in the background of a profile, reads its text, and closes that one tab even when the read fails. Only a tab opened here is ever closed. */
   async function readViaTab(profile: string, url: string): Promise<Page> {
@@ -636,12 +662,34 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     return lines.length ? wrapUntrusted("*", "", lines.join("\n")) : "no history";
   }
 
+  function configCmd(a: z.infer<z.ZodObject<(typeof storeShapes)["config"]>>): string {
+    const s = requireStore();
+    const show = (c: (typeof CONFIG_KEYS)[number]): string => {
+      const v = s.getSetting(c.key);
+      if (v === undefined) return `${c.key} = ${c.default ?? "(unset)"}${c.default ? " (default)" : ""}`;
+      return `${c.key} = ${c.secret ? maskSecret(v) : v}`;
+    };
+    if (a.action === "list") return CONFIG_KEYS.map(show).join("\n");
+    const c = CONFIG_KEYS.find((k) => k.key === a.key);
+    if (!c) throw new UsageError(`config ${a.action} needs one of: ${CONFIG_KEYS.map((k) => k.key).join(", ")}`);
+    if (a.action === "get") return show(c);
+    if (a.value === undefined) throw new UsageError(`config set needs a value for ${c.key}`);
+    try {
+      // an empty value clears the row, so the default applies again
+      s.setSetting(c.key, a.value === "" ? undefined : c.check(a.value));
+    } catch (e) {
+      throw new UsageError(msg(e));
+    }
+    return show(c);
+  }
+
   const handlers: { [V in Verb]: (a: Args<V>) => Promise<string | Outcome> } = {
     tabs,
     open,
     read: (a) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(a.handle) ? readWeb(a) : read(a)),
     act,
     shot,
+    search,
     admin,
   };
 
@@ -650,7 +698,8 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     if (!parsed.success) {
       throw new UsageError(parsed.error.issues.map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; "));
     }
-    return { text: verb === "route" ? routeCmd(parsed.data as never) : historyCmd(parsed.data as never) };
+    const text = verb === "route" ? routeCmd(parsed.data as never) : verb === "history" ? historyCmd(parsed.data as never) : configCmd(parsed.data as never);
+    return { text };
   }
 
   async function runOutcome(verb: string, args: unknown): Promise<Outcome> {

@@ -168,6 +168,25 @@ describe("read", () => {
     expect(sliceText("aaa\nbbb\nccc", 0, 6)).toEqual({ body: "aaa", next: 4 });
     expect(sliceText("aaa\nbbb\nccc", 4, 100)).toEqual({ body: "bbb\nccc" });
   });
+
+  it("sliceText cuts a long first line at a space, not at an early newline, and the cursor stays exact", () => {
+    const text = `# Title\n${"word ".repeat(100).trim()}`;
+    const first = sliceText(text, 0, 60);
+    expect(first.body.length).toBeGreaterThan(30);
+    expect(first.body.startsWith("# Title\nword")).toBe(true);
+    expect(first.body.endsWith("word")).toBe(true);
+    let pos = 0;
+    const words: string[] = [];
+    for (;;) {
+      const r = sliceText(text, pos, 60);
+      words.push(r.body);
+      if (r.next === undefined) break;
+      expect(r.next).toBeGreaterThan(pos);
+      pos = r.next;
+    }
+    expect(words.join(" ").replace(/\s+/g, " ")).toBe(text.replace(/\s+/g, " "));
+    expect(sliceText("x".repeat(100), 0, 40)).toEqual({ body: "x".repeat(40), next: 40 });
+  });
 });
 
 describe("act", () => {
@@ -393,7 +412,7 @@ describe("shot, admin and the MCP facade", () => {
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["act", "admin", "open", "read", "shot", "tabs"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["act", "open", "read", "search", "shot", "tabs"]);
     const size = JSON.stringify(tools).length;
     console.log(`tools/list bytes: ${size}`);
     // reason: the tool schemas are sent to the agent on every session, so their size is a standing token cost

@@ -1,6 +1,6 @@
 # tabhand
 
-tabhand lets coding agents drive browser tabs in Dia, Chrome, Brave, Firefox and Safari. A long-lived local daemon talks to an MV3 browser extension (or to osascript for Safari). Agents call it through the `tabhand` CLI (five verbs plus admin) or through a 6-tool MCP facade with the same fields. User-facing usage lives in [README.md](README.md). Do not repeat it here. The terms profile, handle and verb core are defined once, in the Terms list of the README.
+tabhand lets coding agents drive browser tabs in Dia, Chrome, Brave, Firefox and Safari. A long-lived local daemon talks to an MV3 browser extension (or to osascript for Safari). Agents call it through the `tabhand` CLI (`tabs`, `open`, `read`, `act`, `shot`, `search`, plus admin) or through a 6-tool MCP facade with the same fields. `admin` is CLI and `/rpc` only. User-facing usage lives in [README.md](README.md). Do not repeat it here. The terms profile, handle and verb core are defined once, in the Terms list of the README.
 
 ## Stack
 
@@ -9,13 +9,14 @@ TypeScript, Node 22.13+, esbuild bundles, vitest with jsdom, `ws` for the extens
 ## Components and data flow
 
 - Daemon (`src/server/index.ts`, `http.ts`, `bridge.ts`): one `tabhand serve` process under launchd. It serves HTTP MCP on `/mcp`, the CLI on `POST /rpc`, `GET /health`, and holds one WebSocket per browser profile (default ports 18765 and 18766).
-- Verb core (`src/server/verbs.ts`, `render.ts`): the five verbs `tabs`, `open`, `read`, `act`, `shot` plus `admin`. The CLI and the MCP tools both call it. Output is compact text.
+- Verb core (`src/server/verbs.ts`, `render.ts`): the verbs `tabs`, `open`, `read`, `act`, `shot`, `search` plus `admin`. The CLI and the MCP tools both call it. Output is compact text.
 - CLI (`src/server/cli.ts`, `argv.ts`): thin client with no MCP SDK and no zod. Agent verbs go to `/rpc`. Admin commands load `dist/server.js` at run time.
 - Extension background (`src/extension/background.ts`, `act.ts`, `frames.ts`, `debugger.ts`, `observe.ts`): MV3 service worker. It answers daemon requests, injects the content script once per document, and uses the debugger only for trusted typing, `upload` fallback, `shot` and `observe`.
 - Content engine (`src/extension/content/`): `dom.ts` builds outlines and stable refs. `act.ts` runs fill, select, check, click, press and wait: DOM first, debugger second. `settle.ts` waits for the page to go quiet on reads.
 - osa driver (`src/server/osa.ts`): macOS only. Safari (virtual profile `safari`) through argv-based `osascript`. `src/server/browser.ts` finds the browser that owns an extension socket and the macOS default browser.
-- Store (`src/server/store.ts`): `node:sqlite` db at `<configDir>/tabhand.db` with routes, the default profile and a capped verb history. Only the daemon opens it, so `dist/cli.js` stays free of sqlite. `route` and `history` are CLI-only verbs.
+- Store (`src/server/store.ts`): `node:sqlite` db at `<configDir>/tabhand.db` with routes, the default profile and a capped verb history. Only the daemon opens it, so `dist/cli.js` stays free of sqlite. `route`, `history` and `config` are CLI-only verbs.
 - Web reader (`src/server/web/`): `read <url>` over plain HTTP. `guard.ts` is the SSRF guard, `transport.ts` the pinned socket, `html.ts` the htmlparser2 text emitter, `classify.ts` the block detection, `index.ts` the limiter, cooldowns and error lines, `fast.ts` the per-site API fast paths. A URL that matches a store route is read through that profile's tab by `verbs.ts` instead, and the tab is closed after. The daemon loads it with a dynamic import on the first URL read, so `dist/cli.js` and idle memory stay free of it.
+- Search (`src/server/web/search.ts`, `config-keys.ts`): `search <query>` with the backends `exa` (default, keyless hosted MCP), `searxng` (configured local url, the only fetch outside the SSRF rule) and `brave`, picked by `tabhand config set search.backend`. Loaded lazily like the web reader. History never stores the query. A rate limit stops with a hint and never switches backend.
 - Shared (`src/shared/`): protocol, handshake, caps, constants. `constants.ts` stays zod-free so the content bundle stays small.
 - Request path: CLI or MCP call, verb core, bridge picks the profile from the handle, WebSocket to the extension, content script, result back as text. See [docs/architecture.md](docs/architecture.md).
 

@@ -1,5 +1,5 @@
 /** Fast paths for `read <url>`: a URL shape, the API requests that answer it, and a renderer to compact text. Every request still goes through the reader's guard, caps, cooldown and limiter. */
-import { WebError } from "./errors.js";
+import { WebError } from "./web-error.js";
 import { htmlToText } from "./html.js";
 
 export interface FastRequest {

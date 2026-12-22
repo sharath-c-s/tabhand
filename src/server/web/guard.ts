@@ -1,23 +1,9 @@
-/** SSRF guard for `read <url>`: shape checks, public-address checks and the typed error every web failure uses. */
+/** SSRF guard for `read <url>`: shape checks and public-address checks. */
 import { isIP } from "node:net";
+import { WebError } from "./errors.js";
 
-export type WebCode = "BLOCKED" | "NEED_LOGIN" | "RATE_LIMITED" | "COOLDOWN" | "EMPTY" | "NOT_TEXT" | "TOO_LARGE" | "TIMEOUT" | "NOT_FOUND" | "UNSAFE_URL";
-
-export class WebError extends Error {
-  constructor(
-    readonly code: WebCode,
-    /** Cooldown to start on the host that caused this error. */
-    readonly cooldownMs?: number,
-    /** Seconds left, for COOLDOWN. */
-    readonly retryInS?: number,
-    /** Replaces the fixed hint for this code, for a fast path that knows a better next step. */
-    readonly hint?: string,
-  ) {
-    super(code);
-  }
-}
-
-export interface Resolved {
+/** The checked IP the socket must connect to. */
+export interface PinnedAddress {
   address: string;
   family: 4 | 6;
 }
@@ -86,7 +72,7 @@ export function isPublicIp(ip: string): boolean {
 }
 
 /** Scheme, port and userinfo rules; throws UNSAFE_URL. Returns the host without IPv6 brackets. */
-export function checkShape(u: URL): string {
+function checkUrlShape(u: URL): string {
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new WebError("UNSAFE_URL");
   if (u.username || u.password) throw new WebError("UNSAFE_URL");
   if (u.port !== "" && u.port !== "80" && u.port !== "443") throw new WebError("UNSAFE_URL");
@@ -96,8 +82,8 @@ export function checkShape(u: URL): string {
 }
 
 /** Full guard for one hop: shape, then every resolved address must be public. Returns the address the connection must be pinned to. */
-export async function guardUrl(u: URL, lookup: Lookup): Promise<Resolved> {
-  const host = checkShape(u);
+export async function guardUrl(u: URL, lookup: Lookup): Promise<PinnedAddress> {
+  const host = checkUrlShape(u);
   let addrs: { address: string; family: number }[];
   if (isIP(host)) addrs = [{ address: host, family: isIP(host) }];
   else {

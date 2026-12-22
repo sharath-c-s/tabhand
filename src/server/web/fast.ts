@@ -1,5 +1,5 @@
 /** Fast paths for `read <url>`: a URL shape, the API requests that answer it, and a renderer to compact text. Every request still goes through the reader's guard, caps, cooldown and limiter. */
-import { WebError } from "./guard.js";
+import { WebError } from "./errors.js";
 import { htmlToText } from "./html.js";
 
 export interface FastRequest {
@@ -197,8 +197,13 @@ const TABLE = [github, stackexchange, npm, pypi, wikipedia, hackernews, arxiv];
 /** The plan for a URL, or undefined when no fast path applies. */
 export function matchFast(u: URL): FastPlan | undefined {
   for (const f of TABLE) {
-    const p = f(u);
-    if (p) return p;
+    try {
+      const p = f(u);
+      if (p) return p;
+    } catch (e) {
+      // a malformed percent escape in the path: this site's fast path does not apply, the plain read still can
+      if (!(e instanceof URIError)) throw e;
+    }
   }
   return undefined;
 }

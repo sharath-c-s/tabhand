@@ -1,5 +1,5 @@
 /** Block detection. It only labels a response; nothing here retries, changes identity or solves a challenge. */
-import { WebError } from "./guard.js";
+import { WebError } from "./errors.js";
 
 export const BLOCK_COOLDOWN_MS = 10 * 60_000;
 export const RETRY_CAP_MS = 60 * 60_000;
@@ -9,7 +9,10 @@ const EMPTY_MAX_TEXT = 200;
 const CHALLENGE_MAX_RAW = 60_000;
 
 const TITLES = [/^just a moment/i, /^attention required/i, /^access denied$/i, /^checking your browser/i, /^making sure you'?re not a bot/i, /^pardon our interruption/i, /^verify you are human/i, /^one more step/i];
-const MARKERS = [/challenges\.cloudflare\.com/i, /cdn-cgi\/challenge-platform/i, /captcha-delivery\.com/i, /px-captcha/i, /perimeterx/i, /\/\.within\.website\/x\/cmd\/anubis/i, /anubis/i, /hcaptcha\.com\/1\/api/i, /Reference #\d+\.[0-9a-f.]+/i];
+const MARKERS = [/challenges\.cloudflare\.com/i, /cdn-cgi\/challenge-platform/i, /captcha-delivery\.com/i, /px-captcha/i, /\/\.within\.website\/x\/cmd\/anubis/i, /hcaptcha\.com\/1\/api/i, /Reference #\d+\.[0-9a-f.]+/i];
+/** Bare vendor names: a blog post can mention them, so they count only on a challenge-like status. */
+const WEAK_MARKERS = [/perimeterx/i, /anubis/i];
+const CHALLENGE_STATUS = new Set([403, 429, 503]);
 
 /** Seconds or HTTP date to milliseconds, capped at one hour; the default is ten minutes. */
 export function retryAfterMs(value: string | undefined, now: number): number {
@@ -32,11 +35,11 @@ export function errorForStatus(status: number, headers: Record<string, string>, 
 }
 
 /** True when a Cloudflare, Akamai, DataDome, PerimeterX or Anubis challenge page came back. */
-export function isChallenge(headers: Record<string, string>, rawHtml: string, title: string): boolean {
+export function isChallenge(status: number, headers: Record<string, string>, rawHtml: string, title: string): boolean {
   if ((headers["cf-mitigated"] ?? "").toLowerCase() === "challenge") return true;
   if (TITLES.some((t) => t.test(title))) return true;
   if (rawHtml.length > CHALLENGE_MAX_RAW) return false;
-  return MARKERS.some((m) => m.test(rawHtml));
+  return MARKERS.some((m) => m.test(rawHtml)) || (CHALLENGE_STATUS.has(status) && WEAK_MARKERS.some((m) => m.test(rawHtml)));
 }
 
 /** True when the redirect leads from a normal page to a sign-in page. */
@@ -45,7 +48,8 @@ export function isLoginRedirect(from: URL, to: URL): boolean {
   return login(to) && !login(from);
 }
 
-/** A large HTML body that yields almost no text is a script-rendered page this rung cannot read. */
-export function isEmptyShell(rawLength: number, textLength: number): boolean {
-  return rawLength > EMPTY_MIN_RAW && textLength < EMPTY_MAX_TEXT;
+/** A page with no text, or a large HTML body with almost none, is script-rendered and this rung cannot read it. */
+export function isEmptyShell(rawLength: number, text: string): boolean {
+  const n = text.trim().length;
+  return n === 0 || (rawLength > EMPTY_MIN_RAW && n < EMPTY_MAX_TEXT);
 }

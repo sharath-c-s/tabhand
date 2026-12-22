@@ -132,7 +132,7 @@ interface Page {
   notes: string;
   body: string;
   /** Text placed before the untrusted wrapper. */
-  head?: string;
+  preamble?: string;
 }
 
 interface ReadResult {
@@ -406,7 +406,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
         const label = labelOf(route.profile);
         const fresh = await readViaTab(label, a.handle);
         noteHistory({ profile: label, url: fresh.url });
-        p = { tabId: "web", url: fresh.url, notes: fresh.notes, head: `via tab ${label}\n`, body: a.find ? filterLines(fresh.body, a.find) || "(no line matches)" : fresh.body };
+        p = { tabId: "web", url: fresh.url, notes: fresh.notes, preamble: `via tab ${label}\n`, body: a.find ? filterLines(fresh.body, a.find) || "(no line matches)" : fresh.body };
         readCache.set(cacheKey, p);
       }
     }
@@ -418,11 +418,11 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       }
       noteHistory({ url: r.url });
       const body = a.find ? filterLines(r.text, a.find) || "(no line matches)" : r.text;
-      p = { tabId: "web", url: r.url, notes: "", head: `via ${r.via ?? `http ${r.status}${r.markdown ? " markdown" : ""}`}\n`, body };
+      p = { tabId: "web", url: r.url, notes: r.note ? `\n${r.note}` : "", preamble: `via ${r.via ?? `http ${r.status}${r.markdown ? " markdown" : ""}`}\n`, body };
       readCache.set(cacheKey, p);
     }
     const { body, next } = sliceText(p.body, from, a.max ?? DEFAULT_MAX);
-    return (p.head ?? "") + wrapUntrusted(p.tabId, p.url, body) + p.notes + (next === undefined ? "" : `\nmore: --from ${next}`);
+    return (p.preamble ?? "") + wrapUntrusted(p.tabId, p.url, body) + p.notes + (next === undefined ? "" : `\nmore: --from ${next}`);
   }
 
   function read(a: Args<"read">): Promise<string> {

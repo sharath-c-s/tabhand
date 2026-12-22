@@ -13,40 +13,85 @@ const NEVER_DROP = new Set(["html", "body", "main", "article"]);
 
 const chromeWords = (v: string | undefined): boolean => (v ?? "").toLowerCase().split(/[^a-z0-9]+/).some((w) => CHROME_WORDS.has(w));
 
-/** Ordinals (open-tag order) of elements that contain a main or article, and of those that contain an h1. Both passes of one document count the same events, so the ordinals line up. */
-function containers(html: string): { main: Set<number>; h1: Set<number> } {
+/** Nesting deeper than this is ignored, so a hostile page cannot grow stacks or prefixes. */
+const MAX_DEPTH = 512;
+/** Work budget: parsing stops after this many elements and the text is marked cut. */
+const MAX_ELEMENTS = 200_000;
+/** htmlparser2 keeps its open-element stack in an array it shifts and unshifts, so it turns quadratic far past this depth (about 2 s at 100k). Deeper pages are cut here. */
+const MAX_PARSE_DEPTH = 4096;
+/** Rendered list and quote depth; deeper levels print at this depth. */
+const MAX_RENDER_DEPTH = 8;
+const CUT_NOTE = "[cut: page has too many elements or nests too deeply]";
+
+/** Ordinals (open-tag order) of elements that contain a main or article, and of those that contain an h1. Both passes of one document count the same events, so the ordinals line up. Each open main, article or h1 marks only the part of the open-element stack that is not marked yet, so the work stays linear. */
+function ancestorsOfLandmarks(html: string): { main: Set<number>; h1: Set<number> } {
   const main = new Set<number>();
   const h1 = new Set<number>();
   const stack: number[] = [];
+  /** Length of the stack prefix already added to each set. */
+  let markedMain = 0;
+  let markedH1 = 0;
+  let over = 0;
   let n = 0;
-  const p = new Parser(
+  let halted = false;
+  const p: Parser = new Parser(
     {
       onopentag(name) {
-        const set = name === "main" || name === "article" ? main : name === "h1" ? h1 : undefined;
-        if (set) for (const o of stack) set.add(o);
-        stack.push(n++);
+        if (halted) return;
+        if (n >= MAX_ELEMENTS) {
+          halted = true;
+          p.pause();
+          return;
+        }
+        if (stack.length + over >= MAX_PARSE_DEPTH) {
+          halted = true;
+          p.pause();
+          return;
+        }
+        const ord = n++;
+        if (stack.length >= MAX_DEPTH) {
+          over++;
+          return;
+        }
+        if (name === "main" || name === "article") {
+          for (let i = markedMain; i < stack.length; i++) main.add(stack[i]!);
+          markedMain = stack.length;
+        } else if (name === "h1") {
+          for (let i = markedH1; i < stack.length; i++) h1.add(stack[i]!);
+          markedH1 = stack.length;
+        }
+        stack.push(ord);
       },
       onclosetag() {
+        if (halted) return;
+        if (over > 0) {
+          over--;
+          return;
+        }
         stack.pop();
+        markedMain = Math.min(markedMain, stack.length);
+        markedH1 = Math.min(markedH1, stack.length);
       },
     },
     { decodeEntities: false },
   );
   p.write(html);
-  p.end();
+  if (!halted) p.end();
   return { main, h1 };
 }
 
-export interface HtmlText {
+interface HtmlText {
   text: string;
   title: string;
+  /** True when the element budget ended the parse early. */
+  truncated: boolean;
 }
 
 const collapse = (s: string): string => s.replace(/\s+/g, " ");
 
 export function htmlToText(html: string): HtmlText {
   const out: string[] = [];
-  const holds = containers(html);
+  const holds = ancestorsOfLandmarks(html);
   let ordinal = 0;
   /** Output index ranges of the outermost main or article elements. */
   const regions: { start: number; end: number }[] = [];
@@ -60,12 +105,25 @@ export function htmlToText(html: string): HtmlText {
   let bullet = "";
   let listDepth = 0;
   let quote = 0;
+  let depth = 0;
+  let halted = false;
+  let truncated = false;
   let pre: string | undefined;
   let tableDepth = 0;
   let cells: string[] | undefined;
   let cell: string | undefined;
 
-  const prefix = (): string => (quote ? "> ".repeat(quote) : "") + (bullet ? "  ".repeat(Math.max(0, listDepth - 1)) + bullet : listDepth ? "  ".repeat(listDepth) : "");
+  let quotePrefix = "";
+  let bulletIndent = "";
+  let listIndent = "";
+  /** Rebuilds the line prefixes; called only when a list or quote level changes, not per line. */
+  function depthChanged(): void {
+    const lists = Math.min(listDepth, MAX_RENDER_DEPTH);
+    quotePrefix = "> ".repeat(Math.min(quote, MAX_RENDER_DEPTH));
+    bulletIndent = "  ".repeat(Math.max(0, lists - 1));
+    listIndent = "  ".repeat(lists);
+  }
+  const prefix = (): string => quotePrefix + (bullet ? bulletIndent + bullet : listIndent);
 
   function flush(): void {
     const t = line.trim();
@@ -90,10 +148,24 @@ export function htmlToText(html: string): HtmlText {
     else out.push(...row);
   }
 
-  const parser = new Parser(
+  const parser: Parser = new Parser(
     {
       onopentag(name, attrs) {
+        if (halted) return;
+        if (ordinal >= MAX_ELEMENTS) {
+          halted = true;
+          truncated = true;
+          parser.pause();
+          return;
+        }
+        if (depth >= MAX_PARSE_DEPTH) {
+          halted = true;
+          truncated = true;
+          parser.pause();
+          return;
+        }
         const ord = ordinal++;
+        if (++depth > MAX_DEPTH) return;
         if (skip > 0) {
           skip++;
           return;
@@ -131,12 +203,14 @@ export function htmlToText(html: string): HtmlText {
         } else if (name === "ul" || name === "ol") {
           flush();
           listDepth++;
+          depthChanged();
         } else if (name === "li") {
           flush();
           bullet = "- ";
         } else if (name === "blockquote") {
           flush();
           quote++;
+          depthChanged();
         } else if (name === "br") flush();
         else if (name === "code") line += "`";
         else if (BLOCK.has(name)) flush();
@@ -145,6 +219,7 @@ export function htmlToText(html: string): HtmlText {
         }
       },
       onclosetag(name) {
+        if (halted || depth-- > MAX_DEPTH) return;
         if (skip > 0) {
           skip--;
           return;
@@ -182,15 +257,17 @@ export function htmlToText(html: string): HtmlText {
         } else if (name === "ul" || name === "ol") {
           flush();
           listDepth = Math.max(0, listDepth - 1);
+          depthChanged();
         } else if (name === "blockquote") {
           flush();
           quote = Math.max(0, quote - 1);
+          depthChanged();
         } else if (name === "code") line += "`";
         else if (name === "li" || BLOCK.has(name)) flush();
         if ((name === "main" || name === "article") && regionDepth > 0 && --regionDepth === 0) regions.push({ start: regionStart, end: out.length });
       },
       ontext(data) {
-        if (skip > 0) return;
+        if (halted || depth > MAX_DEPTH || skip > 0) return;
         if (inTitle) {
           title += data;
           return;
@@ -203,14 +280,15 @@ export function htmlToText(html: string): HtmlText {
     { decodeEntities: true },
   );
   parser.write(html);
-  parser.end();
+  if (!halted) parser.end();
   flush();
 
   let lines = out;
   const [only] = regions;
   // a single main or article that holds most of the text is the page body
   if (regions.length === 1 && only && out.slice(only.start, only.end).join("\n").length * 2 > out.join("\n").length) lines = out.slice(only.start, only.end);
-  return { text: tidy(lines), title: collapse(title).trim() };
+  if (truncated) lines = [...lines, CUT_NOTE];
+  return { text: tidy(lines), title: collapse(title).trim(), truncated };
 }
 
 /** Drops blank-line runs and edge blanks, and trailing spaces. */

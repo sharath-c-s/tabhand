@@ -4,14 +4,16 @@ import { VERSION } from "../../shared/build-id.js";
 import { BLOCK_COOLDOWN_MS, RETRY_CAP_MS, errorForStatus, isChallenge, isEmptyShell, isLoginRedirect } from "./classify.js";
 import { isReddit, matchFast } from "./fast.js";
 import type { FastPlan } from "./fast.js";
-import { WebError, guardUrl } from "./guard.js";
-import type { Lookup, WebCode } from "./guard.js";
+import { WebError } from "./errors.js";
+import type { WebCode } from "./errors.js";
+import { guardUrl } from "./guard.js";
+import type { Lookup } from "./guard.js";
 import { htmlToText } from "./html.js";
 import { nodeTransport } from "./transport.js";
 import type { Transport } from "./transport.js";
 
-export const MAX_BYTES = 2 * 1024 * 1024;
-export const DEADLINE_MS = 15_000;
+const MAX_BYTES = 2 * 1024 * 1024;
+const DEADLINE_MS = 15_000;
 const MAX_HOPS = 5;
 const MAX_ACTIVE = 4;
 const MAX_PER_HOST = 2;
@@ -25,7 +27,7 @@ export interface WebDeps {
   userAgent: string;
 }
 
-export type WebOutcome = { ok: true; status: number; url: string; markdown: boolean; text: string; /** Names a fast path; replaces `http <status>` on the first line. */ via?: string } | { ok: false; code: WebCode; line: string };
+export type WebOutcome = { ok: true; status: number; url: string; markdown: boolean; text: string; /** Names a fast path; replaces `http <status>` on the first line. */ via?: string; /** A line the caller prints outside the untrusted wrapper. */ note?: string } | { ok: false; code: WebCode; line: string };
 
 const HINTS: Record<WebCode, string> = {
   BLOCKED: "tabhand open <url> --read text",
@@ -38,18 +40,50 @@ const HINTS: Record<WebCode, string> = {
   TIMEOUT: "the server did not finish within 15 s",
   NOT_FOUND: "the server answered not found, or the host does not exist",
   UNSAFE_URL: "use tabhand open <url> --read text for local pages",
+  UNREACHABLE: "check the URL or network; tabhand open <url> --read text",
 };
 
-/** One line, fixed text only: `error <CODE>. hint: <text>`. COOLDOWN adds the seconds left. */
-export function errorLine(code: WebCode, url: string, retryInS?: number, override?: string): string {
-  const hint = (override ?? HINTS[code]).replace("<url>", url);
-  return `error ${code}. hint: ${hint}${code === "COOLDOWN" && retryInS !== undefined ? ` (${retryInS} s left)` : ""}`;
+const shellQuote = (s: string): string => `'${s.split("'").join("'\\''")}'`;
+
+/** Puts the shell-quoted url where the hint says `<url>`. Split and join, so `$&` and the like in a url stay literal. */
+const fillHint = (hint: string, url: string): string => hint.split("<url>").join(shellQuote(url));
+
+interface ErrorLineOptions {
+  /** COOLDOWN: seconds left. */
+  retryInS?: number | undefined;
+  /** Replaces the fixed hint. */
+  hint?: string | undefined;
+  /** An errno code, shown in parentheses after the code. */
+  detail?: string | undefined;
+}
+
+/** One line, fixed text only: `error <CODE>[ (<errno>)]. hint: <text>`. COOLDOWN adds the seconds left. */
+function errorLine(code: WebCode, url: string, o: ErrorLineOptions = {}): string {
+  const hint = fillHint(o.hint ?? HINTS[code], url);
+  return `error ${code}${o.detail ? ` (${o.detail})` : ""}. hint: ${hint}${code === "COOLDOWN" && o.retryInS !== undefined ? ` (${o.retryInS} s left)` : ""}`;
 }
 
 const MAX_FAST_CHARS = 80_000;
 const REDDIT_HINT = "reddit needs a browser: tabhand open <url> --read text";
 
 const TEXT_TYPE = /^(?:text\/[\w.+-]+|application\/(?:json|xml|xhtml\+xml)|application\/[\w.+-]+\+(?:json|xml))$/;
+/** Fast-path requests also accept the GitHub API media types, such as `application/vnd.github.raw`. */
+const FAST_TYPE = /^application\/vnd\.github(?:\.[\w-]+)*(?:\+json)?$/;
+
+/** Failures that carry no WebError: a deadline is a timeout, anything else is a network failure named by its errno code only, never its message. */
+function netError(e: unknown, deadline: AbortSignal): WebError {
+  if (e instanceof WebError) return e;
+  if (deadline.aborted) return new WebError("TIMEOUT");
+  const code = (e as { code?: unknown } | null)?.code;
+  return new WebError("UNREACHABLE", undefined, undefined, undefined, typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : undefined);
+}
+
+/** Remembers which host a cooldown belongs to. */
+const hostOfError = new WeakMap<WebError, string>();
+function attachHost(e: WebError, url: URL): WebError {
+  hostOfError.set(e, url.hostname);
+  return e;
+}
 
 function decode(bytes: Uint8Array, contentType: string): string {
   const charset = /charset\s*=\s*"?([\w.:-]+)/i.exec(contentType)?.[1] ?? "utf-8";
@@ -140,8 +174,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       await raceAbort(drain(), deadline);
     } catch (e) {
       hop.abort();
-      if (e instanceof WebError) throw e;
-      throw deadline.aborted ? new WebError("TIMEOUT") : new WebError("BLOCKED");
+      throw netError(e, deadline);
     }
     return Buffer.concat(chunks);
   }
@@ -160,8 +193,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
           deadline.signal,
         );
       } catch (e) {
-        if (e instanceof WebError) throw e;
-        throw deadline.signal.aborted ? new WebError("TIMEOUT") : new WebError("BLOCKED");
+        throw netError(e, deadline.signal);
       }
       const loc = res.headers["location"];
       if ([301, 302, 303, 307, 308].includes(res.status) && loc) {
@@ -176,24 +208,24 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       }
       if (fast && res.status === 403 && res.headers["x-ratelimit-remaining"] === "0") {
         const reset = Number(res.headers["x-ratelimit-reset"]) * 1000 - deps.now();
-        throw withHost(new WebError("RATE_LIMITED", Number.isFinite(reset) && reset > 0 ? Math.min(reset, RETRY_CAP_MS) : BLOCK_COOLDOWN_MS), url);
+        throw attachHost(new WebError("RATE_LIMITED", Number.isFinite(reset) && reset > 0 ? Math.min(reset, RETRY_CAP_MS) : BLOCK_COOLDOWN_MS), url);
       }
       const bad = errorForStatus(res.status, res.headers, deps.now());
       const ctype = (res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
       const enc = (res.headers["content-encoding"] ?? "identity").toLowerCase().trim();
       const html = !fast && (ctype === "text/html" || ctype === "application/xhtml+xml");
       // only a 403 or 503 HTML body is read, because it may be a challenge page; any other error body is dropped unread
-      if (bad && !(html && (res.status === 403 || res.status === 503))) throw withHost(bad, url);
-      if (!TEXT_TYPE.test(ctype) || !["identity", "gzip", "x-gzip", "deflate", "br"].includes(enc)) throw new WebError("NOT_TEXT");
+      if (bad && !(html && (res.status === 403 || res.status === 503))) throw attachHost(bad, url);
+      if (!(TEXT_TYPE.test(ctype) || (fast && FAST_TYPE.test(ctype))) || !["identity", "gzip", "x-gzip", "deflate", "br"].includes(enc)) throw new WebError("NOT_TEXT");
       if (Number(res.headers["content-length"]) > deps.maxBytes) throw new WebError("TOO_LARGE");
       const raw = decode(await readAll(res.body, hop, deadline.signal), res.headers["content-type"] ?? "");
       const ok = (text: string, markdown = false) => ({ done: { ok: true as const, status: res.status, url: url.href, markdown, text } });
       if (fast) return ok(raw);
       if (html) {
         const page = htmlToText(raw);
-        if (isChallenge(res.headers, raw, page.title)) throw withHost(new WebError("BLOCKED", BLOCK_COOLDOWN_MS), url);
-        if (bad) throw withHost(bad, url);
-        if (isEmptyShell(raw.length, page.text.length)) throw new WebError("EMPTY");
+        if (isChallenge(res.status, res.headers, raw, page.title)) throw attachHost(new WebError("BLOCKED", BLOCK_COOLDOWN_MS), url);
+        if (bad) throw attachHost(bad, url);
+        if (isEmptyShell(raw.length, page.text)) throw new WebError("EMPTY");
         return ok(page.text);
       }
       if (ctype === "application/json" || ctype.endsWith("+json")) {
@@ -209,7 +241,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     }
   }
 
-  async function fetchOnce(start: URL, deadline: AbortController, fast?: { accept: string }): Promise<Extract<WebOutcome, { ok: true }>> {
+  async function fetchFollowingRedirects(start: URL, deadline: AbortController, fast?: { accept: string }): Promise<Extract<WebOutcome, { ok: true }>> {
     let url = start;
     for (let n = 0; ; n++) {
       const r = await fetchHop(url, deadline, fast);
@@ -219,20 +251,12 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     }
   }
 
-  /** Remembers which host a cooldown belongs to. */
-  const hostOfError = new WeakMap<WebError, string>();
-  function withHost(e: WebError, url: URL): WebError {
-    hostOfError.set(e, url.hostname);
-    return e;
-  }
-
   /** Runs a fast path's requests in order. Undefined means the answer did not render and the plain read should run instead. */
-  async function runFast(start: URL, plan: FastPlan, deadline: AbortController, onHost: (h: string) => void): Promise<Extract<WebOutcome, { ok: true }> | undefined> {
+  async function runFast(start: URL, plan: FastPlan, deadline: AbortController): Promise<Extract<WebOutcome, { ok: true }> | undefined> {
     const bodies: string[] = [];
     for (const req of plan.requests) {
       const u = new URL(req.url);
-      onHost(u.hostname);
-      bodies.push((await fetchOnce(u, deadline, { accept: req.accept ?? "application/json" })).text);
+      bodies.push((await fetchFollowingRedirects(u, deadline, { accept: req.accept ?? "application/json" })).text);
     }
     let text: string;
     try {
@@ -245,6 +269,8 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     return { ok: true, status: 200, url: start.href, markdown: false, text, via: plan.name };
   }
 
+  const loggedFallbacks = new Set<string>();
+
   return async (input) => {
     let start: URL;
     try {
@@ -253,29 +279,38 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       return { ok: false, code: "UNSAFE_URL", line: errorLine("UNSAFE_URL", input) };
     }
     const plan = matchFast(start);
-    const fail = (e: WebError): WebOutcome => ({ ok: false, code: e.code, line: errorLine(e.code, start.href, e.retryInS, e.hint ?? plan?.hints?.[e.code as "NOT_FOUND"]) });
+    const fail = (e: WebError): WebOutcome => {
+      const hint = e.hint ?? plan?.hints?.[e.code as "NOT_FOUND"];
+      return { ok: false, code: e.code, line: errorLine(e.code, start.href, { retryInS: e.retryInS, hint, detail: e.detail }) };
+    };
     if (isReddit(start.hostname)) return fail(new WebError("BLOCKED", undefined, undefined, REDDIT_HINT));
-    let cooldownHost = start.hostname;
     try {
       return await limit(start.hostname, async () => {
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), deps.deadlineMs);
         try {
+          let note: string | undefined;
           if (plan) {
-            const fast = await runFast(start, plan, ac, (h) => (cooldownHost = h));
+            const fast = await runFast(start, plan, ac);
             if (fast) return fast;
-            cooldownHost = start.hostname;
+            note = `note: ${plan.name} fast path failed, used plain http`;
+            if (!loggedFallbacks.has(plan.name)) {
+              loggedFallbacks.add(plan.name);
+              console.error(`tabhand: ${plan.name} fast path failed, used plain http`);
+            }
           }
-          return await fetchOnce(start, ac);
+          const plain = await fetchFollowingRedirects(start, ac);
+          return note ? { ...plain, note } : plain;
         } finally {
           clearTimeout(timer);
           ac.abort();
         }
       });
     } catch (e) {
-      if (!(e instanceof WebError)) throw e;
-      if (e.cooldownMs !== undefined) cooldowns.set(hostOfError.get(e) ?? cooldownHost, deps.now() + e.cooldownMs);
-      return fail(e);
+      // anything that is not a WebError is a bug or a failure with no typed cause: still one error line, never a raw exception
+      const err = e instanceof WebError ? e : new WebError("UNREACHABLE");
+      if (err.cooldownMs !== undefined) cooldowns.set(hostOfError.get(err) ?? start.hostname, deps.now() + err.cooldownMs);
+      return fail(err);
     }
   };
 }

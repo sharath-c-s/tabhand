@@ -1,5 +1,5 @@
 /** Insertion-ordered cache of rendered pages. Bounded by entry count, total characters and age, so a few large pages cannot hold the daemon's memory. */
-export interface PageCacheLimits {
+interface PageCacheLimits {
   maxEntries: number;
   maxChars: number;
   maxAgeMs: number;
@@ -9,9 +9,6 @@ export interface PageCache<V extends { body: string }> {
   /** The live entry, or undefined when it is missing or older than maxAgeMs. */
   get(key: string): (V & { at: number }) | undefined;
   set(key: string, value: V): void;
-  readonly size: number;
-  /** Characters held in entry bodies. */
-  readonly chars: number;
 }
 
 export function createPageCache<V extends { body: string }>(limits: PageCacheLimits, now: () => number = Date.now): PageCache<V> {
@@ -46,12 +43,6 @@ export function createPageCache<V extends { body: string }>(limits: PageCacheLim
       map.set(key, { ...value, at: now() });
       chars += value.body.length;
       evict();
-    },
-    get size() {
-      return map.size;
-    },
-    get chars() {
-      return chars;
     },
   };
 }

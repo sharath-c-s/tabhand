@@ -4,12 +4,12 @@ import { request as httpsRequest } from "node:https";
 import { pipeline } from "node:stream";
 import type { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import type { Resolved } from "./guard.js";
+import type { PinnedAddress } from "./guard.js";
 
 export interface TransportRequest {
   url: URL;
   /** The address the guard checked; the socket connects here whatever DNS says now. */
-  pin: Resolved;
+  pin: PinnedAddress;
   headers: Record<string, string>;
   signal: AbortSignal;
 }

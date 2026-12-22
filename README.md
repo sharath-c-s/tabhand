@@ -86,6 +86,21 @@ History holds one row per `tabs`, `open`, `read`, `act`, `shot`, `watch` and `cl
 
 The fetch is guarded. Only ports 80 and 443 and no userinfo are allowed. Every address the host resolves to must be public, the connection is pinned to the checked address, and every redirect hop (at most 5) is checked again. Bodies are cut off at 2 MB, the whole fetch at 15 s. At most 4 fetches run at once and 2 per host. tabhand sends an honest `tabhand/<version>` user agent and never retries as another browser or solves a challenge.
 
+Some sites have a fast path: tabhand asks the site's public API instead of scraping the page, and the first line names it (`via github-api`). All fast-path requests go through the same guard, caps, cooldown and user agent, with no login.
+
+- GitHub (`via github-api`): a repo root gives the README, an issue or pull request gives title, state, body and the first 100 comments, a blob URL gives the raw file. A rate limit is `RATE_LIMITED`, a 404 is `NOT_FOUND` with the hint to try `tabhand open <url> --read text` for a private repo.
+- Stack Exchange (`via stackexchange-api`): a question on stackoverflow.com or `*.stackexchange.com` with its top 5 answers by votes.
+- npm (`via npm-registry`) and PyPI (`via pypi-api`): name, version, description, links and the readme.
+- Wikipedia (`via wikipedia-api`): the plain text of the article.
+- Hacker News (`via hn-algolia-api`): the story and the comment tree, 6 levels deep.
+- arXiv (`via arxiv-api`): title, authors, abstract and links.
+
+Output of a fast path is cut at 80000 characters. If the API answer cannot be rendered, tabhand reads the page over plain HTTP instead. Reddit is not a fast path: a reddit URL returns `BLOCKED` with the hint `reddit needs a browser: tabhand open <url> --read text` and makes no request.
+
+Routed hosts are the exception to "no browser". When a route (see `tabhand route`) matches the URL, `read <url>` skips HTTP, opens the URL in the background of the routed profile, reads its text, and closes the tab it opened, even when the read fails. The first line is `via tab <profile>`. If the routed profile is not connected, the read fails with the route error. Only routed hosts take the tab path automatically.
+
+Page text drops page chrome: `nav`, `footer`, `aside`, elements with a navigation, banner, contentinfo, complementary, search or menu role, and elements whose id or class has a word such as `sidebar`, `breadcrumb`, `toc`, `cookie` or `header`. An element that holds the main content or the page title is kept.
+
 A failure is one line, `error <CODE>. hint: <text>`, with a non-zero exit status. Codes: `BLOCKED` (403, 503, a bot challenge page), `NEED_LOGIN` (401 or a redirect to a sign-in page), `RATE_LIMITED` (429), `COOLDOWN` (the host is cooling down after 429 or a block: 10 minutes, or the `Retry-After` value up to 1 hour, and no request is made), `EMPTY` (a script-rendered page with no readable text), `NOT_TEXT`, `TOO_LARGE`, `TIMEOUT`, `NOT_FOUND` and `UNSAFE_URL` (a local or private address). For `BLOCKED`, `NEED_LOGIN` and `EMPTY`, and for local pages, read the page in a real tab: `tabhand open <url> --read text`.
 
 ## Page access

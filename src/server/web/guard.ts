@@ -10,6 +10,8 @@ export class WebError extends Error {
     readonly cooldownMs?: number,
     /** Seconds left, for COOLDOWN. */
     readonly retryInS?: number,
+    /** Replaces the fixed hint for this code, for a fast path that knows a better next step. */
+    readonly hint?: string,
   ) {
     super(code);
   }

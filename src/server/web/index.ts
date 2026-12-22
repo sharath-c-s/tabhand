@@ -1,7 +1,9 @@
 /** `read <url>` over plain HTTP. Loaded lazily by the daemon on the first URL read so idle memory and startup do not pay for it. */
 import { lookup as dnsLookup } from "node:dns/promises";
 import { VERSION } from "../../shared/build-id.js";
-import { BLOCK_COOLDOWN_MS, errorForStatus, isChallenge, isEmptyShell, isLoginRedirect } from "./classify.js";
+import { BLOCK_COOLDOWN_MS, RETRY_CAP_MS, errorForStatus, isChallenge, isEmptyShell, isLoginRedirect } from "./classify.js";
+import { isReddit, matchFast } from "./fast.js";
+import type { FastPlan } from "./fast.js";
 import { WebError, guardUrl } from "./guard.js";
 import type { Lookup, WebCode } from "./guard.js";
 import { htmlToText } from "./html.js";
@@ -23,7 +25,7 @@ export interface WebDeps {
   userAgent: string;
 }
 
-export type WebOutcome = { ok: true; status: number; url: string; markdown: boolean; text: string } | { ok: false; code: WebCode; line: string };
+export type WebOutcome = { ok: true; status: number; url: string; markdown: boolean; text: string; /** Names a fast path; replaces `http <status>` on the first line. */ via?: string } | { ok: false; code: WebCode; line: string };
 
 const HINTS: Record<WebCode, string> = {
   BLOCKED: "tabhand open <url> --read text",
@@ -39,10 +41,13 @@ const HINTS: Record<WebCode, string> = {
 };
 
 /** One line, fixed text only: `error <CODE>. hint: <text>`. COOLDOWN adds the seconds left. */
-export function errorLine(code: WebCode, url: string, retryInS?: number): string {
-  const hint = HINTS[code].replace("<url>", url);
+export function errorLine(code: WebCode, url: string, retryInS?: number, override?: string): string {
+  const hint = (override ?? HINTS[code]).replace("<url>", url);
   return `error ${code}. hint: ${hint}${code === "COOLDOWN" && retryInS !== undefined ? ` (${retryInS} s left)` : ""}`;
 }
+
+const MAX_FAST_CHARS = 80_000;
+const REDDIT_HINT = "reddit needs a browser: tabhand open <url> --read text";
 
 const TEXT_TYPE = /^(?:text\/[\w.+-]+|application\/(?:json|xml|xhtml\+xml)|application\/[\w.+-]+\+(?:json|xml))$/;
 
@@ -142,7 +147,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
   }
 
   /** Runs one hop with its own abort controller, so dropping a redirect body closes only that socket. */
-  async function fetchHop(url: URL, deadline: AbortController): Promise<{ done: Extract<WebOutcome, { ok: true }> } | { next: URL }> {
+  async function fetchHop(url: URL, deadline: AbortController, fast?: { accept: string }): Promise<{ done: Extract<WebOutcome, { ok: true }> } | { next: URL }> {
     checkCooldown(url.hostname);
     const pin = await raceAbort(guardUrl(url, deps.lookup), deadline.signal);
     const hop = new AbortController();
@@ -151,7 +156,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       let res;
       try {
         res = await raceAbort(
-          deps.transport({ url, pin, signal: hop.signal, headers: { "user-agent": deps.userAgent, accept: "text/markdown, text/html;q=0.9, */*;q=0.1", "accept-encoding": "gzip, deflate, br" } }),
+          deps.transport({ url, pin, signal: hop.signal, headers: { "user-agent": deps.userAgent, accept: fast?.accept ?? "text/markdown, text/html;q=0.9, */*;q=0.1", "accept-encoding": "gzip, deflate, br" } }),
           deadline.signal,
         );
       } catch (e) {
@@ -169,16 +174,21 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
         if (isLoginRedirect(url, next)) throw new WebError("NEED_LOGIN");
         return { next };
       }
+      if (fast && res.status === 403 && res.headers["x-ratelimit-remaining"] === "0") {
+        const reset = Number(res.headers["x-ratelimit-reset"]) * 1000 - deps.now();
+        throw withHost(new WebError("RATE_LIMITED", Number.isFinite(reset) && reset > 0 ? Math.min(reset, RETRY_CAP_MS) : BLOCK_COOLDOWN_MS), url);
+      }
       const bad = errorForStatus(res.status, res.headers, deps.now());
       const ctype = (res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
       const enc = (res.headers["content-encoding"] ?? "identity").toLowerCase().trim();
-      const html = ctype === "text/html" || ctype === "application/xhtml+xml";
+      const html = !fast && (ctype === "text/html" || ctype === "application/xhtml+xml");
       // only a 403 or 503 HTML body is read, because it may be a challenge page; any other error body is dropped unread
       if (bad && !(html && (res.status === 403 || res.status === 503))) throw withHost(bad, url);
       if (!TEXT_TYPE.test(ctype) || !["identity", "gzip", "x-gzip", "deflate", "br"].includes(enc)) throw new WebError("NOT_TEXT");
       if (Number(res.headers["content-length"]) > deps.maxBytes) throw new WebError("TOO_LARGE");
       const raw = decode(await readAll(res.body, hop, deadline.signal), res.headers["content-type"] ?? "");
       const ok = (text: string, markdown = false) => ({ done: { ok: true as const, status: res.status, url: url.href, markdown, text } });
+      if (fast) return ok(raw);
       if (html) {
         const page = htmlToText(raw);
         if (isChallenge(res.headers, raw, page.title)) throw withHost(new WebError("BLOCKED", BLOCK_COOLDOWN_MS), url);
@@ -199,10 +209,10 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     }
   }
 
-  async function fetchOnce(start: URL, deadline: AbortController): Promise<Extract<WebOutcome, { ok: true }>> {
+  async function fetchOnce(start: URL, deadline: AbortController, fast?: { accept: string }): Promise<Extract<WebOutcome, { ok: true }>> {
     let url = start;
     for (let n = 0; ; n++) {
-      const r = await fetchHop(url, deadline);
+      const r = await fetchHop(url, deadline, fast);
       if ("done" in r) return r.done;
       if (n >= MAX_HOPS) throw new WebError("BLOCKED");
       url = r.next;
@@ -216,6 +226,25 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     return e;
   }
 
+  /** Runs a fast path's requests in order. Undefined means the answer did not render and the plain read should run instead. */
+  async function runFast(start: URL, plan: FastPlan, deadline: AbortController, onHost: (h: string) => void): Promise<Extract<WebOutcome, { ok: true }> | undefined> {
+    const bodies: string[] = [];
+    for (const req of plan.requests) {
+      const u = new URL(req.url);
+      onHost(u.hostname);
+      bodies.push((await fetchOnce(u, deadline, { accept: req.accept ?? "application/json" })).text);
+    }
+    let text: string;
+    try {
+      text = plan.render(bodies);
+    } catch (e) {
+      if (e instanceof WebError) throw e;
+      return undefined;
+    }
+    if (text.length > MAX_FAST_CHARS) text = `${text.slice(0, MAX_FAST_CHARS)}\n[cut at ${MAX_FAST_CHARS} characters]`;
+    return { ok: true, status: 200, url: start.href, markdown: false, text, via: plan.name };
+  }
+
   return async (input) => {
     let start: URL;
     try {
@@ -223,12 +252,20 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     } catch {
       return { ok: false, code: "UNSAFE_URL", line: errorLine("UNSAFE_URL", input) };
     }
-    const fail = (e: WebError): WebOutcome => ({ ok: false, code: e.code, line: errorLine(e.code, start.href, e.retryInS) });
+    const plan = matchFast(start);
+    const fail = (e: WebError): WebOutcome => ({ ok: false, code: e.code, line: errorLine(e.code, start.href, e.retryInS, e.hint ?? plan?.hints?.[e.code as "NOT_FOUND"]) });
+    if (isReddit(start.hostname)) return fail(new WebError("BLOCKED", undefined, undefined, REDDIT_HINT));
+    let cooldownHost = start.hostname;
     try {
       return await limit(start.hostname, async () => {
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), deps.deadlineMs);
         try {
+          if (plan) {
+            const fast = await runFast(start, plan, ac, (h) => (cooldownHost = h));
+            if (fast) return fast;
+            cooldownHost = start.hostname;
+          }
           return await fetchOnce(start, ac);
         } finally {
           clearTimeout(timer);
@@ -237,7 +274,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
       });
     } catch (e) {
       if (!(e instanceof WebError)) throw e;
-      if (e.cooldownMs !== undefined) cooldowns.set(hostOfError.get(e) ?? start.hostname, deps.now() + e.cooldownMs);
+      if (e.cooldownMs !== undefined) cooldowns.set(hostOfError.get(e) ?? cooldownHost, deps.now() + e.cooldownMs);
       return fail(e);
     }
   };

@@ -6,6 +6,37 @@ const BLOCK = new Set(["p", "div", "section", "article", "main", "header", "figu
 const CELL_MAX = 80;
 const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:;|$)/i;
 
+const CHROME_ROLES = new Set(["navigation", "banner", "contentinfo", "complementary", "search", "menu", "menubar"]);
+/** Whole words or hyphen/underscore segments of an id or class that mark page chrome. */
+const CHROME_WORDS = new Set(["nav", "navbar", "menu", "sidebar", "breadcrumb", "footer", "header", "toc", "share", "social", "cookie", "consent", "banner", "interlanguage", "langlinks", "skip"]);
+const NEVER_DROP = new Set(["html", "body", "main", "article"]);
+
+const chromeWords = (v: string | undefined): boolean => (v ?? "").toLowerCase().split(/[^a-z0-9]+/).some((w) => CHROME_WORDS.has(w));
+
+/** Ordinals (open-tag order) of elements that contain a main or article, and of those that contain an h1. Both passes of one document count the same events, so the ordinals line up. */
+function containers(html: string): { main: Set<number>; h1: Set<number> } {
+  const main = new Set<number>();
+  const h1 = new Set<number>();
+  const stack: number[] = [];
+  let n = 0;
+  const p = new Parser(
+    {
+      onopentag(name) {
+        const set = name === "main" || name === "article" ? main : name === "h1" ? h1 : undefined;
+        if (set) for (const o of stack) set.add(o);
+        stack.push(n++);
+      },
+      onclosetag() {
+        stack.pop();
+      },
+    },
+    { decodeEntities: false },
+  );
+  p.write(html);
+  p.end();
+  return { main, h1 };
+}
+
 export interface HtmlText {
   text: string;
   title: string;
@@ -15,6 +46,8 @@ const collapse = (s: string): string => s.replace(/\s+/g, " ");
 
 export function htmlToText(html: string): HtmlText {
   const out: string[] = [];
+  const holds = containers(html);
+  let ordinal = 0;
   /** Output index ranges of the outermost main or article elements. */
   const regions: { start: number; end: number }[] = [];
   let regionDepth = 0;
@@ -60,11 +93,14 @@ export function htmlToText(html: string): HtmlText {
   const parser = new Parser(
     {
       onopentag(name, attrs) {
+        const ord = ordinal++;
         if (skip > 0) {
           skip++;
           return;
         }
-        if (SKIP.has(name) || "hidden" in attrs || attrs["aria-hidden"] === "true" || (attrs["style"] !== undefined && HIDDEN_STYLE.test(attrs["style"]))) {
+        // an element that holds the main body or the page title is content, whatever its class says
+        const chrome = !NEVER_DROP.has(name) && !/^h[1-6]$/.test(name) && !holds.main.has(ord) && !holds.h1.has(ord) && (CHROME_ROLES.has((attrs["role"] ?? "").toLowerCase()) || chromeWords(attrs["id"]) || chromeWords(attrs["class"]));
+        if (chrome || SKIP.has(name) || "hidden" in attrs || attrs["aria-hidden"] === "true" || (attrs["style"] !== undefined && HIDDEN_STYLE.test(attrs["style"]))) {
           skip = 1;
           return;
         }

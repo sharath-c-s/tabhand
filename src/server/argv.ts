@@ -2,7 +2,7 @@
 export const USAGE = `usage: tabhand <command>
   tabs [filter] [--close h...] [--profile p]
   open <url...> [--in h] [--profile p] [--read outline|form|text]
-  read <h> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
+  read <h|url> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
   act <h> <step>... [--timeout ms]
   shot <h>
   reload-extension [--profile p]

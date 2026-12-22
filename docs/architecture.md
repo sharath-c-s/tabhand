@@ -28,6 +28,14 @@
 4. If verification fails and the browser has a debugger, the background clears the field and types through the debugger, then detaches.
 5. Output is one `ok ...` or `FAIL ...` line per step, then `skipped <n>`. The run stops at the first failure.
 
+## Request path: read a URL
+
+1. `read` sees a handle that starts with a scheme and `//` and takes the web path. The daemon loads `src/server/web/` with a dynamic import on the first call.
+2. `guard.ts` checks scheme, port and userinfo, resolves the host, and requires every address to be public. `transport.ts` then connects to that checked address only (a `lookup` pin), so DNS cannot change it mid-request.
+3. Redirects are followed by hand, up to 5, and each hop runs the whole guard again. The body is streamed and cut at 2 MB. The whole fetch has a 15 s deadline. A limiter runs 4 fetches at once and 2 per host.
+4. `classify.ts` labels blocks (status, challenge pages, sign-in redirects, empty shells). A block or 429 starts a per-host cooldown in memory.
+5. HTML goes through `html.ts` (htmlparser2 tokenizer and a small emitter). Markdown, plain text and JSON pass through. The text is wrapped as untrusted and paged by the same cache as tab reads. A failure is the one line `error <CODE>. hint: <text>` and the outcome is marked failed.
+
 ## Trust boundaries
 
 - Network: the daemon listens on 127.0.0.1 only. `/mcp` and `/rpc` need the bearer token and reject any `Origin` header and any non-loopback `Host`. `/health` needs no token and lists profile names.
@@ -35,4 +43,5 @@
 - Secrets: the secret and mcp-token live in the config dir with mode 0600. Do not log or commit them.
 - Page content: it is untrusted data. It is wrapped in `<untrusted-page-content>` tags and never echoed into error text. Password fields are refused.
 - Page access: `<all_urls>` is optional and granted in the popup. `debugger` is a required permission and is attached only per use.
+- Web reads: the daemon fetches only public addresses on ports 80 and 443, never sends cookies, and never retries as another browser. Local and logged-in pages go through a real tab.
 - AppleScript: no data is spliced into script source.

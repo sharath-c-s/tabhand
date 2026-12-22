@@ -19,7 +19,7 @@ Terms:
 ```
 tabhand tabs [filter] [--close h...] [--profile p]
 tabhand open <url...> [--in h] [--profile p] [--read outline|form|text]
-tabhand read <h> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
+tabhand read <h|url> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
 tabhand act <h> <step>... [--timeout ms]
 tabhand shot <h>
 tabhand reload-extension [--profile p]
@@ -79,6 +79,14 @@ tabhand history --limit 20 --find example.com
 A pattern is a host (`example.com`), a wildcard host (`*.example.com`, subdomains only) or a host and path prefix (`example.com/team/`). `open <url>` without `--profile` or `--in` picks the most specific route: longest host match, then longest path prefix. The routed profile must be connected, or `open` fails with `route <pattern> points to <profile>, which is not connected`. Without a route the order is the default profile, then the default browser rule, then the error that lists profiles.
 
 History holds one row per `tabs`, `open`, `read`, `act`, `shot`, `watch` and `close` call: time, verb, profile, tab id, URL without query string or fragment, result and a short error. It never stores page text, form values or `act` step values. It keeps the newest 10000 rows. `tabhand doctor` prints the db path, row counts and the default profile. `route` and `history` are CLI only, not MCP tools.
+
+## Reading the web
+
+`tabhand read <url>` fetches an http or https page over plain HTTP, with no browser and no cookies, and returns its text. It accepts `--max`, `--from` and `--find` as for a tab. `--mode outline`, `--mode form` and `--diff` are not allowed on a URL. The first line is `via http <status>` (`via http <status> markdown` when the server sent markdown), then the text inside `<untrusted-page-content tab="web">`. Each URL read is one history row with profile `web`.
+
+The fetch is guarded. Only ports 80 and 443 and no userinfo are allowed. Every address the host resolves to must be public, the connection is pinned to the checked address, and every redirect hop (at most 5) is checked again. Bodies are cut off at 2 MB, the whole fetch at 15 s. At most 4 fetches run at once and 2 per host. tabhand sends an honest `tabhand/<version>` user agent and never retries as another browser or solves a challenge.
+
+A failure is one line, `error <CODE>. hint: <text>`, with a non-zero exit status. Codes: `BLOCKED` (403, 503, a bot challenge page), `NEED_LOGIN` (401 or a redirect to a sign-in page), `RATE_LIMITED` (429), `COOLDOWN` (the host is cooling down after 429 or a block: 10 minutes, or the `Retry-After` value up to 1 hour, and no request is made), `EMPTY` (a script-rendered page with no readable text), `NOT_TEXT`, `TOO_LARGE`, `TIMEOUT`, `NOT_FOUND` and `UNSAFE_URL` (a local or private address). For `BLOCKED`, `NEED_LOGIN` and `EMPTY`, and for local pages, read the page in a real tab: `tabhand open <url> --read text`.
 
 ## Page access
 

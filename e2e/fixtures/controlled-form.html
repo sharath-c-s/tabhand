@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tabhand fixture: controlled form</title>
+<main>
+  <h1>Controlled form</h1>
+  <form onsubmit="event.preventDefault(); document.getElementById('status').textContent = 'submitted'">
+    <label for="name">Name (controlled)</label>
+    <input id="name" autocomplete="off">
+
+    <label for="strict">Strict (accepts trusted typing only)</label>
+    <input id="strict" autocomplete="off">
+
+    <label for="resume">Resume</label>
+    <input id="resume" type="file">
+
+    <button type="submit">Save</button>
+  </form>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  // "name" re-renders its own value on every input event, like a React controlled input: a plain value assignment without events would be reverted.
+  const state = { name: "", strict: "" };
+  const name = document.getElementById("name");
+  name.addEventListener("input", () => { state.name = name.value; });
+  name.addEventListener("blur", () => { name.value = state.name; });
+  // "strict" drops the value of synthetic events, so only the debugger's trusted Input.insertText sticks.
+  const strict = document.getElementById("strict");
+  strict.addEventListener("input", (e) => { if (e.isTrusted) state.strict = strict.value; });
+  strict.addEventListener("blur", () => { strict.value = state.strict; });
+</script>

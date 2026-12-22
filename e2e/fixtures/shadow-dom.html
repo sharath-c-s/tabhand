@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tabhand fixture: shadow DOM</title>
+<h1>Shadow DOM</h1>
+<my-field></my-field>
+<script>
+  const root = document.querySelector("my-field").attachShadow({ mode: "open" });
+  root.innerHTML = '<label for="s">Shadow input</label><input id="s" name="shadow">';
+</script>

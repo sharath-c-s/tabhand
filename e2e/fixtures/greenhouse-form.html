@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tabhand fixture: Greenhouse-style application</title>
+<main>
+  <h1>Senior Software Engineer</h1>
+  <form id="application_form">
+    <div class="field">
+      <label for="first_name" class="label">First Name <span class="asterisk">*</span></label>
+      <input id="first_name" name="first_name" type="text" aria-required="true" value="Ada">
+    </div>
+
+    <div class="field">
+      <label for="email" class="label">Email <span class="asterisk">*</span></label>
+      <input id="email" name="email" type="text" aria-required="true" aria-invalid="true" aria-describedby="email-help" value="ada@">
+      <div id="email-help" class="helper-text">Enter a valid email address</div>
+    </div>
+
+    <div class="field">
+      <label for="phone" class="label">Phone</label>
+      <input id="phone" name="phone" type="tel" aria-describedby="phone-help">
+      <div id="phone-help" class="helper-text">Include the country code</div>
+    </div>
+
+    <div class="field">
+      <label for="resume" class="label">Resume/CV <span class="asterisk">*</span></label>
+      <input id="resume" name="resume" type="file" aria-required="true">
+    </div>
+
+    <div class="field select">
+      <label id="country-label" class="label select__label" for="country">Country <span class="asterisk">*</span></label>
+      <div class="select-shell">
+        <div class="select__control">
+          <div class="select__value-container">
+            <div class="select__single-value">United States</div>
+            <div class="select__input-container">
+              <input id="country" class="select__input" type="text" role="combobox" aria-labelledby="country-label" aria-expanded="false" aria-haspopup="true" aria-autocomplete="list" value="">
+            </div>
+          </div>
+          <div class="select__indicators"><div class="select__dropdown-indicator"></div></div>
+        </div>
+        <input name="country" type="hidden" value="US">
+      </div>
+    </div>
+
+    <div class="field select">
+      <label id="location-label" class="label select__label" for="location">Preferred location</label>
+      <div class="select-shell">
+        <div class="select__control">
+          <div class="select__value-container">
+            <div class="select__placeholder">Select...</div>
+            <div class="select__input-container">
+              <input id="location" class="select__input" type="text" role="combobox" aria-labelledby="location-label" aria-expanded="false" aria-haspopup="true" aria-autocomplete="list" value="">
+            </div>
+          </div>
+        </div>
+        <input name="location" type="hidden" value="Remote">
+      </div>
+    </div>
+
+    <fieldset class="field">
+      <legend class="label">Are you legally authorized to work in the US? <span class="asterisk">*</span></legend>
+      <div><input type="radio" id="auth_yes" name="auth" value="1"><label for="auth_yes">Yes</label></div>
+      <div><input type="radio" id="auth_no" name="auth" value="0" checked><label for="auth_no">No</label></div>
+    </fieldset>
+
+    <div class="field">
+      <div role="checkbox" id="consent" tabindex="0" aria-checked="true" aria-labelledby="consent-label"></div>
+      <span id="consent-label">I agree to the privacy policy</span>
+    </div>
+
+    <div class="field">
+      <label for="source" class="label">How did you hear about this job?</label>
+      <select id="source" name="source">
+        <option value="">Select...</option>
+        <option value="li" selected>LinkedIn</option>
+        <option value="ref">Employee referral</option>
+        <option value="1">Other source 01</option>
+        <option value="2">Other source 02</option>
+        <option value="3">Other source 03</option>
+        <option value="4">Other source 04</option>
+        <option value="5">Other source 05</option>
+        <option value="6">Other source 06</option>
+        <option value="7">Other source 07</option>
+        <option value="8">Other source 08</option>
+        <option value="9">Other source 09</option>
+        <option value="10">Other source 10</option>
+        <option value="11">Other source 11</option>
+        <option value="12">Other source 12</option>
+        <option value="13">Other source 13</option>
+        <option value="14">Other source 14</option>
+        <option value="15">Other source 15</option>
+        <option value="16">Other source 16</option>
+        <option value="17">Other source 17</option>
+        <option value="18">Other source 18</option>
+        <option value="19">Other source 19</option>
+        <option value="20">Other source 20</option>
+        <option value="21">Other source 21</option>
+        <option value="22">Other source 22</option>
+        <option value="23">Other source 23</option>
+        <option value="24">Other source 24</option>
+        <option value="25">Other source 25</option>
+        <option value="26">Other source 26</option>
+        <option value="27">Other source 27</option>
+        <option value="28">Other source 28</option>
+        <option value="29">Other source 29</option>
+        <option value="30">Other source 30</option>
+        <option value="31">Other source 31</option>
+        <option value="32">Other source 32</option>
+      </select>
+    </div>
+
+    <button type="submit">Submit application</button>
+  </form>
+</main>

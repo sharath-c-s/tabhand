@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font: 13px system-ui, sans-serif; width: 260px; margin: 12px; }
+      label { display: block; margin-top: 8px; }
+      input { width: 100%; box-sizing: border-box; }
+      button { margin-top: 10px; }
+      #status { margin-top: 10px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <label>Pairing code <input id="secret" autocomplete="off" spellcheck="false" /></label>
+    <label>Profile name <input id="label" maxlength="64" autocomplete="off" placeholder="for example work" /></label>
+    <label>Port <input id="port" type="number" value="18765" /></label>
+    <button id="save">Save</button>
+    <div id="status"></div>
+    <button id="grant">Grant page access</button>
+    <div id="grant-state"></div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

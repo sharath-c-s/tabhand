@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.orchestration/
+test-results/
+playwright-report/

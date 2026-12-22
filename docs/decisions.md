@@ -1,0 +1,43 @@
+# Decisions
+
+## Single shared daemon (2026-11-23)
+
+Decision: one long-lived `tabhand serve` process serves every agent session and holds one WebSocket per browser profile.
+Why: several sessions and profiles ran at the same time and fought over one port. One owner removes the race and the per-session stdio servers.
+Rejected: one stdio MCP server per session (port clashes, duplicate pairing). One daemon per profile (more ports, no merged `tabs`).
+
+## DOM first, then debugger (P1, P2, 2026-11-02)
+
+Decision: acts try the DOM path (native setter plus events) and escalate to trusted typing through the debugger only when verification fails.
+Why: the DOM path is fast and shows no debugging banner. The debugger is needed only for masked and controlled inputs.
+Rejected: debugger for every act (banner, slower). DOM only (fails on controlled inputs).
+
+## CLI first, five verbs plus a 6-tool MCP facade (2026-12-22)
+
+Decision: agents use `tabs`, `open`, `read`, `act`, `shot` and `admin`, as a CLI over `POST /rpc` or as 6 MCP tools with the same fields.
+Why: 17 tools and pretty JSON cost many tokens per session. A CLI with compact text output is the lightest interface.
+Rejected: keeping 17 tools. CLI only with no MCP (some clients need MCP, so the facade stays until phase 5).
+
+## Handles carry the profile (2026-12-22)
+
+Decision: a tab handle is `<profile>:<tabId>`. A bare tab id works only when it is unambiguous.
+Why: bare tab ids clash across profiles. The handle routes the call without a separate profile argument.
+Rejected: a global tab id space (needs daemon-side renumbering). A mandatory `--profile` on every call.
+
+## Keep pairing and the bearer token (2026-12-22)
+
+Decision: keep HMAC pairing and the bearer token, and freeze the handshake, the request envelope and `extension_reload`.
+Why: the user must not need to act in the browser. A new daemon has to reload the old extension remotely, and the extension id and permissions stay unchanged.
+Rejected: pinned extension id plus unix socket now (needs a browser-side reinstall). Deferred to the next ideas list.
+
+## Firefox without debugger, Safari through AppleScript (2026-12-22)
+
+Decision: Firefox gets a second manifest and no debugger. Safari (and Arc spaces, until Arc support was dropped later the same day) use an osa driver that runs `osascript` with argv items. Unsupported steps fail with a clear `not supported` message.
+Why: Firefox has no `chrome.debugger`. Safari has no usable extension path without a signed app. Capability flags let one engine serve all browsers.
+Rejected: CDP port (blocked on default profiles). WebDriver (heavy, needs a separate browser instance). AppleScript source built from data (injection risk).
+
+## Arc dropped, browser identity and default browser (2026-12-22)
+
+Decision: Arc support is removed (spaces code, `--space`, `--spaces`, `--browser`, the `arc` setup target). The supported set is Dia, Chrome, Brave, Firefox and Safari. The daemon names the browser behind each extension connection from the process that owns the peer TCP port, and reads the macOS default browser to pick a profile for `open` when none is given.
+Why: Chrome covers the Chromium case. Dia and Chrome share Chromium brands, so only the process tells them apart.
+Rejected: keeping Arc as an unlisted target (dead code). Asking the extension to guess from the userAgent (Dia looks like Chrome).

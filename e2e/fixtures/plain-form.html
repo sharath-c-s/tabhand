@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tabhand fixture: plain form</title>
+<main>
+  <h1>Job application</h1>
+  <form>
+    <span id="fn-label">First name (aria-labelledby)</span>
+    <input id="first" name="first" required aria-labelledby="fn-label">
+
+    <input id="last" name="last" aria-label="Last name (aria-label)">
+
+    <label for="email">Email (label for)</label>
+    <input id="email" name="email" type="email" required>
+
+    <label>Phone (wrapping label) <input name="phone" type="tel"></label>
+
+    <fieldset>
+      <legend>Work authorization</legend>
+      <label>Are you authorized?</label>
+      <div><select name="auth"><option>Yes</option><option>No</option></select></div>
+    </fieldset>
+
+    <input name="city" placeholder="City (placeholder)">
+    <input name="zip" title="Postal code (title)">
+    <div><span>Years of experience (preceding text)</span><input name="years" type="number"></div>
+
+    <label><input type="checkbox" name="relocate" checked> Willing to relocate</label>
+    <label for="bio">Cover letter</label>
+    <textarea id="bio" name="bio"></textarea>
+    <div contenteditable="true" aria-label="Notes (contenteditable)">draft</div>
+
+    <label for="pw">Portal password</label>
+    <input id="pw" name="pw" type="password" value="hunter2">
+
+    <input type="hidden" name="csrf" value="token123">
+    <input name="display-none" aria-label="Hidden by display" style="display:none">
+    <input name="vis-hidden" aria-label="Hidden by visibility" style="visibility:hidden">
+    <div aria-hidden="true"><input name="aria-hidden" aria-label="Hidden by aria-hidden"></div>
+
+    <button type="submit">Submit</button>
+  </form>
+</main>

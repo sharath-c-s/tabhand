@@ -1,0 +1,34 @@
+{
+  "name": "tabhand",
+  "version": "0.0.1",
+  "description": "Browser bridge that lets coding agents drive tabs in Dia, Chrome, Brave, Firefox and Safari",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/sharath-c-s/tabhand.git" },
+  "homepage": "https://github.com/sharath-c-s/tabhand#readme",
+  "bugs": { "url": "https://github.com/sharath-c-s/tabhand/issues" },
+  "engines": { "node": ">=22.13" },
+  "type": "module",
+  "bin": {
+    "tabhand": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.22.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.7",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "jsdom": "^30.1.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

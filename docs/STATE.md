@@ -4,6 +4,7 @@ Branch at last update: `main`. Last update: 2026-12-22.
 
 ## Shipped
 
+- 2026-12-22: web client. `read <url>` over plain HTTP with an SSRF guard, caps, typed error codes and per-host cooldown; site fast paths (GitHub, Stack Exchange, npm, PyPI, Wikipedia, Hacker News, arXiv); routed hosts read through the real tab; `search` with Exa (default), SearXNG or Brave; `config` verb; optional SearXNG compose, tab search and yt-dlp captions. MCP now has `search` instead of `admin`.
 - 2026-10-31: P0 spine, WebSocket bridge with Origin check and mutual HMAC pairing.
 - 2026-11-02: P1 read tools and P2 act tools, review fixes.
 - 2026-11-11: `select` drives custom dropdowns, comboboxes and typeaheads.

@@ -23,7 +23,7 @@ TypeScript, Node 22.13+, esbuild bundles, vitest with jsdom, `ws` for the extens
 ## Commands
 
 - `npm run typecheck`: `tsc --noEmit`.
-- `npm test`: `vitest run` (about 450 tests).
+- `npm test`: `vitest run` (about 650 tests).
 - `npm run build`: bundles into `dist/` (server.js, cli.js, extension, extension-firefox). This overwrites the live unpacked extension.
 - `node scripts/smoke.mjs --profile <name>`: live check against a connected profile with a local fixture server.
 - Restart the daemon: `launchctl kickstart -k gui/$(id -u)/com.tabhand.daemon`. Extensions reconnect within 20 s.

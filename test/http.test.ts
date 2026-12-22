@@ -11,6 +11,7 @@ import { createHmac } from "node:crypto";
 import { base32Decode, base32Encode } from "../src/shared/base32.js";
 import { startBridge } from "../src/server/bridge.js";
 import type { Bridge } from "../src/server/bridge.js";
+import { openStore } from "../src/server/store.js";
 import { loadOrCreateToken, startHttp } from "../src/server/http.js";
 import type { HttpServer } from "../src/server/http.js";
 import { LAUNCHD_LABEL, buildPlist, mergeEnv, resolveNode } from "../src/server/launchd.js";
@@ -30,7 +31,9 @@ async function stack(tabs: unknown[] = [{ id: 1, url: "https://a.test" }], log?:
   const token = loadOrCreateToken(configDir);
   const bridge: Bridge = await startBridge({ secret: CODE, port: 0 });
   cleanup.push(() => bridge.close());
-  const http: HttpServer = await startHttp({ bridge, token, port: 0, ...(log ? { log } : {}) });
+  const offStore = await openStore(":memory:");
+  offStore.setSetting("search.backend", "off");
+  const http: HttpServer = await startHttp({ bridge, token, port: 0, store: offStore, ...(log ? { log } : {}) });
   cleanup.push(() => http.close());
 
   const ws = new WebSocket(`ws://127.0.0.1:${bridge.port}`, { origin: ORIGIN });

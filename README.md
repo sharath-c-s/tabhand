@@ -105,7 +105,7 @@ A failure is one line, `error <CODE>. hint: <text>`, with a non-zero exit status
 
 ## Search
 
-`tabhand search <query> [--limit n]` (MCP tool `search`) returns up to 5 results (at most 10) as numbered lines, `N. title | url`, each followed by one snippet line of at most 200 characters, inside `<untrusted-page-content tab="search">`. Read a hit with `tabhand read <url>`.
+`tabhand search <query> [--limit n] [--tab [--profile p]]` (MCP tool `search`) returns up to 5 results (at most 10) as numbered lines, `N. title | url`, each followed by one snippet line of at most 200 characters, inside `<untrusted-page-content tab="search">`. Read a hit with `tabhand read <url>`.
 
 Privacy: the default backend sends your query to Exa's hosted endpoint (`https://mcp.exa.ai/mcp`), with no key and no account. Turn that off with `tabhand config set search.backend off`, or pick another backend. Backends:
 
@@ -116,6 +116,15 @@ Privacy: the default backend sends your query to Exa's hosted endpoint (`https:/
 
 Requests time out at 15 s and bodies are cut off at 1 MB. Errors are one line, `error <CODE>. hint: <text>`: `RATE_LIMITED` (the backend's limit; tabhand stops and never switches backend by itself), `TIMEOUT`, `NEED_SETUP`, `BLOCKED` (the backend refused the request or the key) and `UNREACHABLE`. History keeps one row per search (verb `search`, profile `web`, no URL) with the result or code. It never stores the query.
 
+## Optional tier
+
+None of this is needed for the default setup. Each part works alone.
+
+- Docker SearXNG: `tabhand setup search` prints the commands and changes nothing. It prints `docker compose -f <repo>/docker/searxng/compose.yml up -d`, then `tabhand config set search.backend searxng` and `tabhand config set search.searxng_url http://127.0.0.1:8888`. The compose file runs the official `searxng/searxng` image only, bound to `127.0.0.1:8888`, with a mounted `settings.yml` that keeps the default engines, enables the json format and turns the limiter and image proxy off. No tabhand code runs in Docker. Change `secret_key` in `docker/searxng/settings.yml` if other users can reach the machine.
+- Doctor: `tabhand doctor` adds one line, `search: <backend> ok` or the problem, from a live check of at most 3 s (Exa and SearXNG ask a tiny query, Brave only reports that a key is present). A stopped SearXNG reports `NEED_SETUP` with the setup hint.
+- Search in a real tab: `tabhand search <query> --tab [--profile p]` opens the engine page of `search.tab_engine` (`google` or `duckduckgo`, plain search url) in a background tab of the chosen or default profile, collects the external result links (title and url, engine links skipped), and closes that tab. The first line is `via tab <profile>`. Use it only when you want the results of the browser itself, for example a signed-in or regional view. It needs an extension built with this version: reload it with `tabhand reload-extension`.
+- YouTube captions: when `yt-dlp` is on PATH, `tabhand read https://www.youtube.com/watch?v=<id>` runs `yt-dlp --skip-download` for English subtitles (manual first, auto second), prints them as plain text without timestamps and repeated lines, and starts with `via yt-dlp captions`. The call times out at 60 s and its temp dir is removed. Without `yt-dlp`, or when it finds no subtitles, the normal read runs.
+
 ## Config
 
 `tabhand config get <key>`, `tabhand config set <key> <value>` and `tabhand config list` read and write the settings table of the local store (CLI only). `set` with an empty value clears the key. Secrets print masked (`****1234`).
@@ -125,6 +134,7 @@ Requests time out at 15 s and bodies are cut off at 1 MB. Errors are one line, `
 | `search.backend` | `exa`, `searxng`, `brave`, `off` | `exa` |
 | `search.searxng_url` | an http(s) url | unset |
 | `search.brave_key` | the Brave API key (secret) | unset |
+| `search.tab_engine` | `google`, `duckduckgo` (page used by `search --tab`) | `google` |
 | `fetch.escalate` | `routed` (reserved, nothing reads it yet) | `routed` |
 
 ## Page access

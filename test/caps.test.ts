@@ -56,21 +56,21 @@ describe("old extensions in doctor", () => {
         throw new Error("x");
       },
     };
-    const out = await createVerbs(bridge).run("admin", { action: "doctor" });
+    const out = await createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }).run("admin", { action: "doctor" });
     expect(out).toContain("work chromium? debugger:y documentIds:y ok");
     expect(out).toContain("ff firefox? debugger:n documentIds:n ok");
   });
 
   it("prints version, build id and ports first, and says when nothing is connected", async () => {
     const bridge: Driver = { profiles: () => [], request: async () => [] };
-    const out = await createVerbs(bridge, { info: () => ({ wsPort: 18765, mcpPort: 18766 }) }).run("admin", { action: "doctor" });
+    const out = await createVerbs(bridge, { searchDeps: { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }.searchDeps, info: () => ({ wsPort: 18765, mcpPort: 18766 }) }).run("admin", { action: "doctor" });
     expect(out.split("\n")[0]).toMatch(/^tabhand \S+ build \S+ ports ws:18765 mcp:18766$/);
     expect(out).toContain("no browser connected");
   });
 
   it("a failing profile is reported as a problem on its line", async () => {
     const bridge: Driver = { profiles: () => ["A"], request: async () => { throw new Error("request timed out: caps (5000 ms)"); } };
-    expect(await createVerbs(bridge).run("admin", { action: "doctor" })).toContain("a ? debugger:? documentIds:? request timed out");
+    expect(await createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }).run("admin", { action: "doctor" })).toContain("a ? debugger:? documentIds:? request timed out");
   });
 });
 

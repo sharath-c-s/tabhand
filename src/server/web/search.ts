@@ -205,3 +205,54 @@ export function renderSearch(items: SearchItem[]): string {
   if (!items.length) return "no results";
   return items.map((it, i) => `${i + 1}. ${it.title || "(no title)"} | ${it.url}${it.snippet ? `\n   ${it.snippet}` : ""}`).join("\n");
 }
+
+const DOCTOR_TIMEOUT_MS = 3000;
+const SETUP_HINT = "run `tabhand setup search`";
+
+/** The `search: <backend> ok|<problem>` line of doctor: one live check under 3 s. Brave is never called, only its key is looked up. */
+export async function doctorSearch(overrides: Partial<SearchDeps> = {}): Promise<string> {
+  const setting = overrides.setting ?? (() => undefined);
+  const backend = setting("search.backend") ?? "exa";
+  if (backend === "off") return "search: off ok";
+  if (backend === "brave") return setting("search.brave_key") ? "search: brave ok (key present, not checked)" : `search: brave error NEED_SETUP. hint: ${HINTS.NEED_SETUP.brave}`;
+  const r = await createSearch({ ...overrides, timeoutMs: DOCTOR_TIMEOUT_MS })("tabhand", 1);
+  if (r.ok) return `search: ${backend} ok`;
+  if (backend === "searxng" && (r.code === "UNREACHABLE" || r.code === "TIMEOUT")) return `search: searxng error NEED_SETUP. hint: searxng is not answering; ${SETUP_HINT}`;
+  return `search: ${backend} ${r.line}`;
+}
+
+const ENGINE_HOST = /(^|\.)(google\.[a-z.]+|duckduckgo\.com|gstatic\.com|googleusercontent\.com)$/i;
+const OUTLINE_LINK = /^\s*\[[^\]]+\]\s+link\s+(".*")\s+href=(\S+)\s*$/;
+
+/** Result links from a `snapshot` outline taken with hrefs: external http(s) only, a Google `/url?q=` wrapper unwrapped, one row per url. */
+export function extractTabResults(outline: string, limit: number): SearchItem[] {
+  const seen = new Set<string>();
+  const items: SearchItem[] = [];
+  for (const line of outline.split("\n")) {
+    const m = OUTLINE_LINK.exec(line);
+    if (!m) continue;
+    let title: string;
+    try {
+      title = String(JSON.parse(m[1]!));
+    } catch {
+      continue;
+    }
+    let u: URL;
+    try {
+      u = new URL(m[2]!);
+      if (/(^|\.)google\.[a-z.]+$/i.test(u.hostname) && u.pathname === "/url") u = new URL(u.searchParams.get("q") ?? u.searchParams.get("url") ?? "");
+    } catch {
+      continue;
+    }
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || ENGINE_HOST.test(u.hostname) || seen.has(u.href) || !title.trim()) continue;
+    seen.add(u.href);
+    const it = item(title, u.href, "");
+    if (it) items.push(it);
+    if (items.length >= limit) break;
+  }
+  return items;
+}
+
+/** The page address the browser's own engine answers; `search.tab_engine` picks which. */
+export const tabSearchUrl = (engine: string | undefined, query: string): string =>
+  engine === "duckduckgo" ? `https://duckduckgo.com/?q=${encodeURIComponent(query)}` : `https://www.google.com/search?q=${encodeURIComponent(query)}`;

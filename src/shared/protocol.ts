@@ -20,6 +20,7 @@ const tabsListParams = z.object({});
 const tabOpenParams = z.object({ url: z.string(), active: z.boolean().optional() });
 const navigateParams = z.object({ tabId: z.number().int(), url: z.string() });
 const tabIdParams = z.object({ tabId: z.number().int() });
+const snapshotParams = z.object({ tabId: z.number().int(), hrefs: z.boolean().optional() });
 const readTextParams = z.object({
   tabId: z.number().int(),
   maxChars: z.number().int().positive().max(200_000).optional(),
@@ -62,7 +63,7 @@ export const methods = {
   tab_open: { params: tabOpenParams },
   tab_close: { params: tabIdParams },
   navigate: { params: navigateParams },
-  snapshot: { params: tabIdParams },
+  snapshot: { params: snapshotParams },
   form_fields: { params: tabIdParams },
   read_text: { params: readTextParams },
   screenshot: { params: tabIdParams },

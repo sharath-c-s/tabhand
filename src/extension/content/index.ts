@@ -24,7 +24,7 @@ declare global {
 const READ_COMMANDS: ReadonlySet<string> = new Set(["snapshot", "form_fields", "read_text"]);
 
 const handlers: Record<string, (args: unknown, state: RefState) => unknown> = {
-  snapshot: (_args, state) => ({ url: location.href, nodes: buildOutline(state, document.body ?? document) }),
+  snapshot: (args, state) => ({ url: location.href, nodes: buildOutline(state, document.body ?? document, { hrefs: (args as { hrefs?: boolean } | null)?.hrefs === true }) }),
   form_fields: (_args, state) => {
     let truncated = false;
     const fields = buildFields(state, document.body ?? document, { onTruncate: () => (truncated = true) });

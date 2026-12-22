@@ -221,7 +221,7 @@ async function handle(method: string, params: unknown): Promise<unknown> {
       const { url, frames, documents, skippedFrames } = await readPage<{ url: string; nodes: OutlineNode[] }>(
         p.tabId,
         "snapshot",
-        {},
+        p.hrefs ? { hrefs: true } : {},
       );
       return {
         tabId: p.tabId,

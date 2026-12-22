@@ -452,7 +452,7 @@ describe("default browser and doctor", () => {
         return method === "caps" ? caps("chrome") : { id: 3, title: "T", url: "https://a.test/", active: false };
       },
     } as unknown as Bridge;
-    return { calls, verbs: createVerbs(bridge, { defaultBrowser: async () => def }) };
+    return { calls, verbs: createVerbs(bridge, { defaultBrowser: async () => def, searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }) };
   }
 
   it("open without profile goes to the only profile of the default browser", async () => {

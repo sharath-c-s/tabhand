@@ -16,6 +16,7 @@ import type { FormField, Step } from "./render.js";
 import type { Store } from "./store.js";
 import { readUpload } from "./upload.js";
 import type { WebDeps, WebOutcome } from "./web/index.js";
+import type { Run } from "./web/captions.js";
 import type { SearchDeps, SearchItem, SearchOutcome } from "./web/search.js";
 
 const READ_TIMEOUT_MS = 30_000;
@@ -87,6 +88,8 @@ export const verbShapes = {
   search: {
     query: z.string().min(1).max(500),
     limit: z.number().int().min(1).max(10).optional().describe("results, default 5"),
+    tab: z.boolean().optional().describe("search in a real browser tab"),
+    profile,
   },
   admin: {
     action: z.enum(["reload_extension", "watch", "doctor"]),
@@ -193,6 +196,8 @@ export interface VerbsOptions {
   webDeps?: Partial<WebDeps>;
   /** Test seam for `search`: fetch and limits. Settings always come from the store. */
   searchDeps?: Partial<SearchDeps>;
+  /** Test seam for the yt-dlp call behind `read <youtube watch url>`. */
+  captionsRun?: Run;
 }
 
 /** What a verb call tells the history; filled in by the handlers as they learn it. */
@@ -393,7 +398,29 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
   const loadSearch = () =>
     (searcher ??= import("./web/search.js").then((m) => ({ run: m.createSearch({ setting: (k) => store?.getSetting(k), ...opts.searchDeps }), render: m.renderSearch })));
 
+  /** `search --tab`: the browser's own engine in a background tab of the chosen or default profile; only the tab opened here is closed. */
+  async function searchViaTab(a: Args<"search">): Promise<string | Outcome> {
+    const target = a.profile ?? store?.defaultProfile() ?? (await pickDefaultProfile());
+    if (target && !isConnected(target)) throw new Error(`profile ${target} is not connected`);
+    const mod = await import("./web/search.js");
+    const url = mod.tabSearchUrl(store?.getSetting("search.tab_engine"), a.query);
+    const info = (await bridge.request("tab_open", { url, active: false }, 60_000, target)) as TabRow;
+    const label = target ? labelOf(target) : lower(bridge.profiles()[0] ?? "");
+    const t = mk(label, info.id);
+    noteHistory({ profile: label, tabId: info.id });
+    let text: string;
+    try {
+      text = ((await runQueued(t.handle, () => call(t, "snapshot", { hrefs: true }, READ_TIMEOUT_MS))) as ReadResult).text ?? "";
+    } finally {
+      await call(t, "tab_close", {}).catch(() => {});
+    }
+    const items = mod.extractTabResults(text, a.limit ?? mod.SEARCH_DEFAULT_LIMIT);
+    return `via tab ${label}\n${wrapUntrusted("search", "", mod.renderSearch(items))}`;
+  }
+
   async function search(a: Args<"search">): Promise<string | Outcome> {
+    if (a.tab) return searchViaTab(a);
+    if (a.profile !== undefined) throw new UsageError("search takes profile only with --tab");
     // history keeps the verb and the outcome only, never the query text
     noteHistory({ profile: "web" });
     const s = await loadSearch();
@@ -433,6 +460,14 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
         const fresh = await readViaTab(label, a.handle);
         noteHistory({ profile: label, url: fresh.url });
         p = { tabId: "web", url: fresh.url, notes: fresh.notes, preamble: `via tab ${label}\n`, body: a.find ? filterLines(fresh.body, a.find) || "(no line matches)" : fresh.body };
+        readCache.set(cacheKey, p);
+      }
+    }
+    if (!p) {
+      const cap = await (await import("./web/captions.js")).readCaptions(a.handle, opts.captionsRun);
+      if (cap !== undefined) {
+        noteHistory({ url: a.handle });
+        p = { tabId: "web", url: a.handle, notes: "", preamble: "via yt-dlp captions\n", body: a.find ? filterLines(cap, a.find) || "(no line matches)" : cap };
         readCache.set(cacheKey, p);
       }
     }
@@ -584,6 +619,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     lines.push(
       store ? `store: ${store.path} routes:${store.counts().routes} history:${store.counts().history} default profile: ${store.defaultProfile() ?? "none"}` : "store: unavailable",
     );
+    lines.push(await (await import("./web/search.js")).doctorSearch({ setting: (k) => store?.getSetting(k), ...opts.searchDeps }));
     if (bridge.profiles().length === 0) lines.push("no browser connected: run `tabhand setup <browser>`");
     return lines.join("\n");
   }

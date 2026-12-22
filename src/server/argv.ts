@@ -5,7 +5,7 @@ export const USAGE = `usage: tabhand <command>
   read <h|url> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
   act <h> <step>... [--timeout ms]
   shot <h>
-  search <query...> [--limit n]
+  search <query...> [--limit n] [--tab [--profile p]]
   reload-extension [--profile p]
   watch <h> [--ms n] [--reload-page] [--all]
   route add <pattern> <profile> | rm <pattern> | list | default <profile> | default --clear
@@ -64,7 +64,7 @@ const SPECS: Record<string, CommandSpec> = {
   shot: { verb: "shot", flags: {}, pos: (p) => (exactly(1, "shot", p), { handle: p[0] }) },
   search: {
     verb: "search",
-    flags: { limit: "num" },
+    flags: { limit: "num", tab: "bool", profile: "str" },
     pos: (p) => {
       if (p.length < 1) throw new Error("search needs a query");
       return { query: p.join(" ") };

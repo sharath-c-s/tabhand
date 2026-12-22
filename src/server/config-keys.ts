@@ -34,6 +34,7 @@ function braveKey(v: string): string {
 export const CONFIG_KEYS: ConfigKey[] = [
   { key: "search.backend", default: "exa", check: oneOf("search.backend", ["exa", "searxng", "brave", "off"]) },
   { key: "search.searxng_url", check: httpUrl },
+  { key: "search.tab_engine", default: "google", check: oneOf("search.tab_engine", ["google", "duckduckgo"]) },
   { key: "search.brave_key", secret: true, check: braveKey },
   // reserved: nothing reads it yet
   { key: "fetch.escalate", default: "routed", check: oneOf("fetch.escalate", ["routed"]) },

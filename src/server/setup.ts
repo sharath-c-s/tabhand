@@ -21,6 +21,16 @@ const numbered = (steps: string[]): string => steps.map((s, i) => `${i + 1}. ${s
 export function setupSteps(browser: string | undefined, distDir: string): string {
   const key = browser?.toLowerCase() ?? "";
   const c = CHROMIUM[key];
+  if (key === "search") {
+    return [
+      "Optional local SearXNG for `tabhand search`. This prints commands only and changes nothing. Needs Docker.",
+      numbered([
+        `docker compose -f ${join(distDir, "..", "docker", "searxng", "compose.yml")} up -d`,
+        "tabhand config set search.backend searxng",
+        "tabhand config set search.searxng_url http://127.0.0.1:8888",
+      ]),
+    ].join("\n");
+  }
   if (c) {
     return [
       `${c.name}: load the extension once per profile.`,
@@ -57,7 +67,7 @@ export function setupSteps(browser: string | undefined, distDir: string): string
       ]),
     ].join("\n");
   }
-  throw new Error(`usage: tabhand setup <${SETUP_BROWSERS.join("|")}>`);
+  throw new Error(`usage: tabhand setup <${[...SETUP_BROWSERS, "search"].join("|")}>`);
 }
 
 /** The `tabhand on PATH` line: first executable named tabhand in a PATH-style string. */

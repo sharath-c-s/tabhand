@@ -40,6 +40,8 @@ export interface WalkOptions {
   /** Max elements visited per call; defaults to NODE_LIMIT. */
   limit?: number;
   onTruncate?: () => void;
+  /** Link lines also carry `href=<absolute url>`; the `search --tab` result extraction needs it. */
+  hrefs?: boolean;
 }
 
 export const REDACTED = "[redacted]";
@@ -516,7 +518,7 @@ export function buildOutline(state: RefState, root: ParentNode, opts: WalkOption
     if (role === "button" || (tag === "a" && el.hasAttribute("href")) || role === "link") {
       if (!isVisible(el)) return null;
       if (hasSize(el)) {
-        nodes.push({ depth, ref: refFor(state, el), text: `${role} ${quote(accessibleName(el))}` });
+        nodes.push({ depth, ref: refFor(state, el), text: `${role} ${quote(accessibleName(el))}${opts.hrefs && tag === "a" ? ` href=${clip((el as HTMLAnchorElement).href, 300)}` : ""}` });
       }
       return depth;
     }

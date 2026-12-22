@@ -215,7 +215,7 @@ describe("search history", () => {
 describe("config verb", () => {
   it("list shows defaults, get reads one key, set validates and stores", async () => {
     const { verbs, store } = await setup();
-    expect(await verbs.run("config", { action: "list" })).toBe("search.backend = exa (default)\nsearch.searxng_url = (unset)\nsearch.brave_key = (unset)\nfetch.escalate = routed (default)");
+    expect(await verbs.run("config", { action: "list" })).toBe("search.backend = exa (default)\nsearch.searxng_url = (unset)\nsearch.tab_engine = google (default)\nsearch.brave_key = (unset)\nfetch.escalate = routed (default)");
     expect(await verbs.run("config", { action: "set", key: "search.backend", value: "Brave" })).toBe("search.backend = brave");
     expect(await verbs.run("config", { action: "get", key: "search.backend" })).toBe("search.backend = brave");
     expect(store.getSetting("search.backend")).toBe("brave");

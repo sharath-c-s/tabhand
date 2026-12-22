@@ -84,7 +84,7 @@ describe("node:sqlite unavailable", () => {
       }),
     ).rejects.toThrow("No such built-in module: node:sqlite");
     const bridge = { profiles: () => ["work"], request: async () => [] } as unknown as Bridge;
-    const verbs = createVerbs(bridge);
+    const verbs = createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } });
     expect(await verbs.run("tabs", {})).toBe("no tabs");
     expect(await verbs.run("admin", { action: "doctor" })).toContain("store: unavailable");
   });
@@ -132,7 +132,7 @@ async function fake(profiles: string[], handler: (m: string, p: Record<string, u
     },
   } as unknown as Bridge;
   const store = await openStore(":memory:");
-  return { verbs: createVerbs(bridge, { store }), store, calls };
+  return { verbs: createVerbs(bridge, { store, searchDeps: { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }.searchDeps }), store, calls };
 }
 
 describe("open routing", () => {

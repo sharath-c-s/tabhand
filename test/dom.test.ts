@@ -741,3 +741,14 @@ describe("extractText with a modal", () => {
     expect(extractText(document, 1000)).toBe("Dialog text\nPage text");
   });
 });
+
+describe("outline hrefs", () => {
+  const withHrefs = (html: string) => buildOutline(createRefState(), page(html), { hrefs: true }).map((n) => n.text);
+  it("keeps a long href whole when hrefs are requested, up to 2048 characters", () => {
+    const url = `https://e.test/${"a".repeat(400)}`;
+    expect(withHrefs(`<a href="${url}">Long</a>`)).toEqual([`link "Long" href=${url}`]);
+  });
+  it("leaves out a link whose href is over 2048 characters", () => {
+    expect(withHrefs(`<a href="https://e.test/${"a".repeat(2100)}">Huge</a><a href="https://e.test/ok">Ok</a>`)).toEqual([`link "Ok" href=https://e.test/ok`]);
+  });
+});

@@ -7,9 +7,9 @@ import { parseArgv } from "../src/server/argv.js";
 import { setupSteps } from "../src/server/setup.js";
 import { openStore } from "../src/server/store.js";
 import { createVerbs } from "../src/server/verbs.js";
-import { isYoutubeWatch, pickSubtitle, vttToText, youtubeCaptions } from "../src/server/web/captions.js";
-import type { Run } from "../src/server/web/captions.js";
-import { doctorSearch, extractTabResults, tabSearchUrl } from "../src/server/web/search.js";
+import { isYoutubeWatch, pickSubtitle, vttToText, readYoutubeCaptions } from "../src/server/web/captions.js";
+import type { RunYtDlp } from "../src/server/web/captions.js";
+import { searchDoctorLine, extractTabResults, tabSearchUrl } from "../src/server/web/search.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const exaOk = () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "Title: T\nURL: https://e.test/a\nPublished: x\nAuthor: N/A\nHighlights:\nhi" }] } }), { status: 200 });
@@ -19,7 +19,8 @@ describe("docker/searxng", () => {
   const compose = readFileSync(join(ROOT, "docker/searxng/compose.yml"), "utf8");
   const settings = readFileSync(join(ROOT, "docker/searxng/settings.yml"), "utf8");
   it("runs only the official image, bound to loopback 8888, with a mounted settings file", () => {
-    expect(compose).toMatch(/^\s+image: searxng\/searxng\s*$/m);
+    expect(compose).toMatch(/^\s+image: searxng\/searxng:\d{4}\.\d+\.\d+-[0-9a-f]+\s*$/m);
+    expect(compose).toMatch(/^\s+SEARXNG_SECRET: "\$\{SEARXNG_SECRET:\?/m);
     expect(compose).toMatch(/^\s+- "127\.0\.0\.1:8888:8080"\s*$/m);
     expect(compose).not.toMatch(/0\.0\.0\.0|build:/);
     expect(compose).toContain("./settings.yml:/etc/searxng/settings.yml");
@@ -30,6 +31,7 @@ describe("docker/searxng", () => {
     expect(settings).toMatch(/^\s+image_proxy: false$/m);
     expect(settings).toMatch(/^\s+- json$/m);
     expect(settings).not.toMatch(/^engines:/m);
+    expect(settings).not.toMatch(/secret_key/);
   });
 });
 
@@ -37,6 +39,7 @@ describe("tabhand setup search", () => {
   it("prints the compose command and the two config commands", () => {
     const t = setupSteps("search", "/opt/tabhand/dist");
     expect(t).toContain("docker compose -f /opt/tabhand/docker/searxng/compose.yml up -d");
+    expect(t).toContain("export SEARXNG_SECRET=$(openssl rand -hex 32)");
     expect(t).toContain("tabhand config set search.backend searxng");
     expect(t).toContain("tabhand config set search.searxng_url http://127.0.0.1:8888");
   });
@@ -45,23 +48,23 @@ describe("tabhand setup search", () => {
 describe("doctor search line", () => {
   const cfg = (c: Record<string, string>) => (k: string) => c[k];
   it("exa: ok on an answer, a problem on a failure", async () => {
-    expect(await doctorSearch({ setting: cfg({}), fetch: asFetch(exaOk) })).toBe("search: exa ok");
-    expect(await doctorSearch({ setting: cfg({}), fetch: asFetch(() => new Response("", { status: 500 })) })).toMatch(/^search: exa error UNREACHABLE/);
+    expect(await searchDoctorLine({ setting: cfg({}), fetch: asFetch(exaOk) })).toBe("search: exa ok");
+    expect(await searchDoctorLine({ setting: cfg({}), fetch: asFetch(() => new Response("", { status: 500 })) })).toMatch(/^search: exa error UNREACHABLE/);
   });
   it("searxng: ok when it answers, NEED_SETUP with the setup hint when stopped, missing url is NEED_SETUP", async () => {
     const c = cfg({ "search.backend": "searxng", "search.searxng_url": "http://127.0.0.1:8888" });
-    expect(await doctorSearch({ setting: c, fetch: asFetch(() => new Response(JSON.stringify({ results: [] }), { status: 200 })) })).toBe("search: searxng ok");
+    expect(await searchDoctorLine({ setting: c, fetch: asFetch(() => new Response(JSON.stringify({ results: [] }), { status: 200 })) })).toBe("search: searxng ok");
     const down = (() => Promise.reject(new TypeError("fetch failed"))) as unknown as typeof fetch;
-    const line = await doctorSearch({ setting: c, fetch: down });
+    const line = await searchDoctorLine({ setting: c, fetch: down });
     expect(line).toMatch(/^search: searxng error NEED_SETUP/);
     expect(line).toContain("tabhand setup search");
-    expect(await doctorSearch({ setting: cfg({ "search.backend": "searxng" }), fetch: down })).toMatch(/NEED_SETUP/);
+    expect(await searchDoctorLine({ setting: cfg({ "search.backend": "searxng" }), fetch: down })).toMatch(/NEED_SETUP/);
   });
   it("brave: no network, only the key", async () => {
     let hit = 0;
     const f = asFetch(() => (hit++, new Response("")));
-    expect(await doctorSearch({ setting: cfg({ "search.backend": "brave", "search.brave_key": "k" }), fetch: f })).toMatch(/^search: brave ok/);
-    expect(await doctorSearch({ setting: cfg({ "search.backend": "brave" }), fetch: f })).toMatch(/^search: brave error NEED_SETUP/);
+    expect(await searchDoctorLine({ setting: cfg({ "search.backend": "brave", "search.brave_key": "k" }), fetch: f })).toMatch(/^search: brave ok/);
+    expect(await searchDoctorLine({ setting: cfg({ "search.backend": "brave" }), fetch: f })).toMatch(/^search: brave error NEED_SETUP/);
     expect(hit).toBe(0);
   });
   it("shows up in the doctor verb", async () => {
@@ -169,7 +172,7 @@ describe("youtube captions", () => {
   it("prefers a manual file over an -orig auto file", () => {
     expect(pickSubtitle(["a.en-orig.vtt", "a.en.vtt"])).toBe("a.en.vtt");
   });
-  const fakeRun = (seen: { argv?: string[]; dir?: string }): Run => async (file, argv, timeoutMs) => {
+  const fakeRun = (seen: { argv?: string[]; dir?: string }): RunYtDlp => async (file, argv, timeoutMs) => {
     expect(file).toBe("yt-dlp");
     expect(timeoutMs).toBe(60_000);
     seen.argv = argv;
@@ -179,7 +182,7 @@ describe("youtube captions", () => {
   const URL_ = "https://www.youtube.com/watch?v=abcdefghijk";
   it("runs yt-dlp with an argv array and removes the temp dir", async () => {
     const seen: { argv?: string[]; dir?: string } = {};
-    expect(await youtubeCaptions(URL_, fakeRun(seen))).toBe("hello there\nhow are you & me\nfine");
+    expect(await readYoutubeCaptions(URL_, fakeRun(seen))).toBe("hello there\nhow are you & me\nfine");
     expect(seen.argv).toEqual(expect.arrayContaining(["--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "en.*", "--sub-format", "vtt"]));
     expect(seen.argv!.at(-1)).toBe(URL_);
     expect(existsSync(seen.dir!)).toBe(false);
@@ -192,16 +195,16 @@ describe("youtube captions", () => {
   });
   it("without yt-dlp the call yields nothing and the temp dir is gone", async () => {
     let dir = "";
-    const missing: Run = async (_f, argv) => {
+    const missing: RunYtDlp = async (_f, argv) => {
       dir = dirname(argv[argv.indexOf("-o") + 1]!);
       throw Object.assign(new Error("spawn yt-dlp ENOENT"), { code: "ENOENT" });
     };
-    expect(await youtubeCaptions(URL_, missing)).toBeUndefined();
+    expect(await readYoutubeCaptions(URL_, missing)).toBeUndefined();
     expect(existsSync(dir)).toBe(false);
   });
   it("without yt-dlp the normal web path runs", async () => {
     const bridge = { profiles: () => [], request: async () => [] } as unknown as Bridge;
-    const missing: Run = async () => {
+    const missing: RunYtDlp = async () => {
       throw new Error("ENOENT");
     };
     const lookup = async () => {

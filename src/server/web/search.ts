@@ -1,9 +1,7 @@
-/** `search <query>`: one request to a configured backend, parsed into `title | url` plus a snippet. Loaded lazily by the daemon on the first search. */
+/** `search <query>`: one request to a configured backend, parsed into `title | url` plus a snippet. The `BACKENDS` table is the only list of backends: config-keys, search and doctor all read it. */
 import { clip } from "../render.js";
 
 export type SearchCode = "RATE_LIMITED" | "TIMEOUT" | "NEED_SETUP" | "BLOCKED" | "UNREACHABLE";
-export type SearchBackend = "exa" | "searxng" | "brave" | "off";
-export const SEARCH_BACKENDS: readonly SearchBackend[] = ["exa", "searxng", "brave", "off"];
 
 export interface SearchItem {
   title: string;
@@ -21,35 +19,40 @@ export interface SearchDeps {
   maxBytes: number;
 }
 
+/** The url the shipped docker sidecar listens on; every hint and example uses it. */
+export const SEARXNG_SIDECAR_URL = "http://127.0.0.1:8888";
+export const SEARXNG_URL_MESSAGE = `search.searxng_url needs a full http(s) url, for example ${SEARXNG_SIDECAR_URL}`;
+
 const EXA_URL = "https://mcp.exa.ai/mcp";
 const BRAVE_URL = "https://api.search.brave.com/res/v1/web/search";
 export const SEARCH_DEFAULT_LIMIT = 5;
 export const SEARCH_MAX_LIMIT = 10;
 const TITLE_CLIP = 80;
 const SNIPPET_CLIP = 200;
-const SWITCH = "tabhand config set search.backend exa|searxng|brave";
+const DOCTOR_TIMEOUT_MS = 3000;
+const SETUP_HINT = "run `tabhand setup search`";
 
-/** Fixed text per code and backend: nothing from the response, the query or the config is echoed. */
+/** Shown by `search --tab` when the page held no result links at all. */
+export const TAB_EMPTY_LINE =
+  "error EMPTY. hint: the search page showed no result links (consent or bot check page, or an extension older than this daemon: run tabhand reload-extension); open it with tabhand open '<search url>'";
+
+/** Fixed text per code: nothing from the response, the query or the config is echoed. */
 const HINTS = {
-  RATE_LIMITED: `the search backend limit was reached; wait and retry, or switch with: ${SWITCH}`,
-  TIMEOUT: "the search backend did not answer within 15 s",
-  UNREACHABLE: `the search backend failed or answered something unreadable; retry, or switch with: ${SWITCH}`,
-  BLOCKED: {
-    exa: `the Exa endpoint refused the request; switch with: ${SWITCH}`,
-    searxng: "searxng refused the request; enable the json format under search.formats in its settings.yml, or check search.searxng_url",
-    brave: "Brave refused the key; check it: tabhand config set search.brave_key <key>",
-  },
-  NEED_SETUP: {
-    off: SWITCH,
-    searxng: "tabhand config set search.searxng_url http://127.0.0.1:8080",
-    brave: "tabhand config set search.brave_key <key>",
-  },
-} as const;
+  RATE_LIMITED: () => `the search backend limit was reached; wait and retry, or switch with: ${switchHint()}`,
+  TIMEOUT: () => "the search backend did not answer within 15 s",
+  UNREACHABLE: () => `the search backend failed or answered something unreadable; retry, or switch with: ${switchHint()}`,
+  BLOCKED: () => "the search backend refused the request",
+  NEED_SETUP: () => switchHint(),
+} satisfies Record<SearchCode, () => string>;
 
 const fail = (code: SearchCode, hint: string): SearchOutcome => ({ ok: false, code, line: `error ${code}. hint: ${hint}` });
 
-class BackendError extends Error {
-  constructor(readonly code: Exclude<SearchCode, "NEED_SETUP">) {
+/** A search failure: a code, plus the exact hint when the backend has a more specific one than the code's default. */
+class SearchError extends Error {
+  constructor(
+    readonly code: SearchCode,
+    readonly hint?: string,
+  ) {
     super(code);
   }
 }
@@ -68,33 +71,33 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
   let n = 0;
   for await (const c of res.body as unknown as AsyncIterable<Uint8Array>) {
     n += c.length;
-    if (n > maxBytes) throw new BackendError("UNREACHABLE");
+    if (n > maxBytes) throw new SearchError("UNREACHABLE");
     chunks.push(c);
   }
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /** One request under a single 15 s deadline that covers the body too. Redirects are not followed. */
-async function request(deps: SearchDeps, url: string, init: RequestInit): Promise<string> {
+async function fetchBackend(deps: SearchDeps, url: string, init: RequestInit): Promise<string> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), deps.timeoutMs);
   try {
     const res = await deps.fetch(url, { ...init, redirect: "manual", signal: ac.signal });
     if (res.status < 200 || res.status > 299) {
       await res.body?.cancel().catch(() => {});
-      throw new BackendError(codeForStatus(res.status));
+      throw new SearchError(codeForStatus(res.status));
     }
     return await readCapped(res, deps.maxBytes);
   } catch (e) {
-    if (e instanceof BackendError) throw e;
-    throw new BackendError(ac.signal.aborted ? "TIMEOUT" : "UNREACHABLE");
+    if (e instanceof SearchError) throw e;
+    throw new SearchError(ac.signal.aborted ? "TIMEOUT" : "UNREACHABLE");
   } finally {
     clearTimeout(timer);
     ac.abort();
   }
 }
 
-const item = (title: unknown, url: unknown, snippet: unknown): SearchItem | undefined => {
+const toSearchItem = (title: unknown, url: unknown, snippet: unknown): SearchItem | undefined => {
   if (typeof url !== "string" || !/^https?:\/\/\S+$/i.test(url.trim())) return undefined;
   const text = (v: unknown): string => (typeof v === "string" ? v : "");
   return { title: clip(text(title).replace(/<[^>]*>/g, ""), TITLE_CLIP), url: url.trim(), snippet: clip(text(snippet).replace(/<[^>]*>/g, ""), SNIPPET_CLIP) };
@@ -117,51 +120,71 @@ export function parseExaText(text: string): SearchItem[] {
       fields[m[1]!.toLowerCase()] = m[2]!.trim();
     }
     const body = lines.slice(i).filter((l) => !["Highlights:", "Text:"].includes(l.trim())).join(" ");
-    const it = item(fields["title"], fields["url"], body);
+    const it = toSearchItem(fields["title"], fields["url"], body);
     if (it) items.push(it);
   }
   return items;
 }
 
-/** The text of an MCP reply that is either plain JSON or server-sent events; the last `data:` payload wins. */
-function exaReplyText(raw: string): string {
+/** The JSON-RPC message of an MCP reply that is either plain JSON or server-sent events; the last `data:` payload wins. A JSON-RPC error is a failure. */
+function exaMessage(raw: string): { result?: { content?: { type?: string; text?: string }[]; isError?: boolean } } {
   const payloads = raw.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim());
   let msg: { error?: { code?: unknown; message?: unknown }; result?: { content?: { type?: string; text?: string }[]; isError?: boolean } };
   try {
     msg = JSON.parse(payloads.at(-1) ?? raw);
   } catch {
-    throw new BackendError("UNREACHABLE");
+    throw new SearchError("UNREACHABLE");
   }
-  if (msg.error) throw new BackendError(msg.error.code === 429 || EXA_LIMIT.test(String(msg.error.message ?? "")) ? "RATE_LIMITED" : "UNREACHABLE");
+  if (msg.error) throw new SearchError(msg.error.code === 429 || EXA_LIMIT.test(String(msg.error.message ?? "")) ? "RATE_LIMITED" : "UNREACHABLE");
+  return msg;
+}
+
+function exaReplyText(raw: string): string {
+  const msg = exaMessage(raw);
   const text = (msg.result?.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n");
-  if (msg.result?.isError) throw new BackendError(EXA_LIMIT.test(text) ? "RATE_LIMITED" : "UNREACHABLE");
+  if (msg.result?.isError) throw new SearchError(EXA_LIMIT.test(text) ? "RATE_LIMITED" : "UNREACHABLE");
   return text;
 }
 
-async function exa(deps: SearchDeps, query: string, limit: number): Promise<SearchItem[]> {
+const EXA_HEADERS = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+
+async function searchExa(deps: SearchDeps, query: string, limit: number): Promise<SearchItem[]> {
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "web_search_exa", arguments: { query, objective: query, numResults: limit } } });
-  const text = exaReplyText(await request(deps, EXA_URL, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body }));
+  const text = exaReplyText(await fetchBackend(deps, EXA_URL, { method: "POST", headers: EXA_HEADERS, body }));
   const items = parseExaText(text);
   // an unrecognised non-empty answer is a broken backend, not "no results"
-  if (!items.length && text.trim()) throw new BackendError("UNREACHABLE");
+  if (!items.length && text.trim()) throw new SearchError("UNREACHABLE");
   return items;
 }
 
-async function searxng(deps: SearchDeps, base: string, query: string): Promise<SearchItem[]> {
-  const u = new URL(base);
+/** The searxng base url from config, or the setup hint when it is missing. */
+function searxngBase(deps: SearchDeps): string {
+  const base = deps.setting("search.searxng_url");
+  if (!base || !/^https?:\/\//i.test(base)) throw new SearchError("NEED_SETUP", `tabhand config set search.searxng_url ${SEARXNG_SIDECAR_URL}`);
+  return base;
+}
+
+async function searchSearxng(deps: SearchDeps, query: string): Promise<SearchItem[]> {
+  const u = new URL(searxngBase(deps));
   u.pathname = `${u.pathname.replace(/\/+$/, "")}/search`;
   u.searchParams.set("q", query);
   u.searchParams.set("format", "json");
-  const data = parseJson(await request(deps, u.href, { headers: { accept: "application/json" } })) as { results?: { title?: unknown; url?: unknown; content?: unknown }[] };
-  return (Array.isArray(data.results) ? data.results : []).flatMap((r) => item(r?.title, r?.url, r?.content) ?? []);
+  const data = parseJson(await fetchBackend(deps, u.href, { headers: { accept: "application/json" } })) as { results?: { title?: unknown; url?: unknown; content?: unknown }[] };
+  return (Array.isArray(data.results) ? data.results : []).flatMap((r) => toSearchItem(r?.title, r?.url, r?.content) ?? []);
 }
 
-async function brave(deps: SearchDeps, key: string, query: string, limit: number): Promise<SearchItem[]> {
+const braveKey = (deps: SearchDeps): string => {
+  const key = deps.setting("search.brave_key");
+  if (!key) throw new SearchError("NEED_SETUP", "tabhand config set search.brave_key <key>");
+  return key;
+};
+
+async function searchBrave(deps: SearchDeps, query: string, limit: number): Promise<SearchItem[]> {
   const u = new URL(BRAVE_URL);
   u.searchParams.set("q", query);
   u.searchParams.set("count", String(limit));
-  const data = parseJson(await request(deps, u.href, { headers: { accept: "application/json", "x-subscription-token": key } })) as { web?: { results?: { title?: unknown; url?: unknown; description?: unknown }[] } };
-  return (Array.isArray(data.web?.results) ? data.web.results : []).flatMap((r) => item(r?.title, r?.url, r?.description) ?? []);
+  const data = parseJson(await fetchBackend(deps, u.href, { headers: { accept: "application/json", "x-subscription-token": braveKey(deps) } })) as { web?: { results?: { title?: unknown; url?: unknown; description?: unknown }[] } };
+  return (Array.isArray(data.web?.results) ? data.web.results : []).flatMap((r) => toSearchItem(r?.title, r?.url, r?.description) ?? []);
 }
 
 function parseJson(raw: string): object {
@@ -171,31 +194,84 @@ function parseJson(raw: string): object {
   } catch {
     // falls through to the failure below
   }
-  throw new BackendError("UNREACHABLE");
+  throw new SearchError("UNREACHABLE");
+}
+
+interface Backend {
+  /** Hint for a 401 or 403. */
+  blocked: () => string;
+  run: (deps: SearchDeps, query: string, limit: number) => Promise<SearchItem[]>;
+  /** A live-enough check that sends no query text. Resolves to a note after `ok`, or throws a SearchError. */
+  doctor: (deps: SearchDeps) => Promise<string>;
+}
+
+/** Every search backend, by the name `search.backend` takes. Adding one is one entry here. `off` is the entry that always asks for setup. */
+export const BACKENDS = {
+  exa: {
+    blocked: () => `the Exa endpoint refused the request; switch with: ${switchHint()}`,
+    run: searchExa,
+    doctor: async (deps) => {
+      exaMessage(await fetchBackend(deps, EXA_URL, { method: "POST", headers: EXA_HEADERS, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));
+      return "";
+    },
+  },
+  searxng: {
+    blocked: () => `searxng refused the request; enable the json format under search.formats in its settings.yml, or check search.searxng_url`,
+    run: (deps, query) => searchSearxng(deps, query),
+    doctor: async (deps) => {
+      const base = searxngBase(deps);
+      try {
+        await fetchBackend(deps, `${base.replace(/\/+$/, "")}/config`, { headers: { accept: "application/json" } });
+      } catch (e) {
+        if (e instanceof SearchError && (e.code === "UNREACHABLE" || e.code === "TIMEOUT")) throw new SearchError("NEED_SETUP", `searxng is not answering; ${SETUP_HINT}`);
+        throw e;
+      }
+      return "";
+    },
+  },
+  brave: {
+    blocked: () => "Brave refused the key; check it: tabhand config set search.brave_key <key>",
+    run: (deps, query, limit) => searchBrave(deps, query, limit),
+    doctor: async (deps) => (braveKey(deps), " (key present, not checked)"),
+  },
+  off: {
+    blocked: HINTS.BLOCKED,
+    run: async () => {
+      throw new SearchError("NEED_SETUP");
+    },
+    doctor: async () => "",
+  },
+} satisfies Record<string, Backend>;
+
+export type BackendName = keyof typeof BACKENDS;
+export const BACKEND_NAMES = Object.keys(BACKENDS) as BackendName[];
+/** The backend used when `search.backend` is unset; config-keys, search and doctor all read this. */
+export const DEFAULT_BACKEND: BackendName = "exa";
+
+/** `exa|searxng|brave`: the names that run a search, for hints. */
+function switchHint(): string {
+  return `tabhand config set search.backend ${BACKEND_NAMES.filter((n) => n !== "off").join("|")}`;
+}
+
+/** An unknown stored name behaves like `off`. */
+const backendFor = (name: string): Backend => (BACKENDS as Record<string, Backend | undefined>)[name] ?? BACKENDS.off;
+const backendName = (setting: SearchDeps["setting"]): string => setting("search.backend") ?? DEFAULT_BACKEND;
+
+function outcomeFor(backend: Backend, e: unknown): SearchOutcome {
+  const err = e instanceof SearchError ? e : new SearchError("UNREACHABLE");
+  return fail(err.code, err.hint ?? (err.code === "BLOCKED" ? backend.blocked() : HINTS[err.code]()));
 }
 
 /** The configured backend, or the reason there is none. Only `searxng` reads a URL from config and is exempt from the public-IP rule, because it is a local sidecar. */
-export function createSearch(overrides: Partial<SearchDeps> = {}): (query: string, limit?: number) => Promise<SearchOutcome> {
+export function createSearcher(overrides: Partial<SearchDeps> = {}): (query: string, limit?: number) => Promise<SearchOutcome> {
   const deps: SearchDeps = { fetch: (...a) => fetch(...a), setting: () => undefined, timeoutMs: 15_000, maxBytes: 1_000_000, ...overrides };
   return async (query, limit = SEARCH_DEFAULT_LIMIT) => {
     const n = Math.max(1, Math.min(SEARCH_MAX_LIMIT, limit));
-    const backend = deps.setting("search.backend") ?? "exa";
+    const backend = backendFor(backendName(deps.setting));
     try {
-      let items: SearchItem[];
-      if (backend === "exa") items = await exa(deps, query, n);
-      else if (backend === "searxng") {
-        const base = deps.setting("search.searxng_url");
-        if (!base || !/^https?:\/\//i.test(base)) return fail("NEED_SETUP", HINTS.NEED_SETUP.searxng);
-        items = await searxng(deps, base, query);
-      } else if (backend === "brave") {
-        const key = deps.setting("search.brave_key");
-        if (!key) return fail("NEED_SETUP", HINTS.NEED_SETUP.brave);
-        items = await brave(deps, key, query, n);
-      } else return fail("NEED_SETUP", HINTS.NEED_SETUP.off);
-      return { ok: true, items: items.slice(0, n) };
+      return { ok: true, items: (await backend.run(deps, query, n)).slice(0, n) };
     } catch (e) {
-      const code = e instanceof BackendError ? e.code : "UNREACHABLE";
-      return fail(code, code === "BLOCKED" ? HINTS.BLOCKED[backend as "exa" | "searxng" | "brave"] : HINTS[code]);
+      return outcomeFor(backend, e);
     }
   };
 }
@@ -206,19 +282,17 @@ export function renderSearch(items: SearchItem[]): string {
   return items.map((it, i) => `${i + 1}. ${it.title || "(no title)"} | ${it.url}${it.snippet ? `\n   ${it.snippet}` : ""}`).join("\n");
 }
 
-const DOCTOR_TIMEOUT_MS = 3000;
-const SETUP_HINT = "run `tabhand setup search`";
-
-/** The `search: <backend> ok|<problem>` line of doctor: one live check under 3 s. Brave is never called, only its key is looked up. */
-export async function doctorSearch(overrides: Partial<SearchDeps> = {}): Promise<string> {
-  const setting = overrides.setting ?? (() => undefined);
-  const backend = setting("search.backend") ?? "exa";
-  if (backend === "off") return "search: off ok";
-  if (backend === "brave") return setting("search.brave_key") ? "search: brave ok (key present, not checked)" : `search: brave error NEED_SETUP. hint: ${HINTS.NEED_SETUP.brave}`;
-  const r = await createSearch({ ...overrides, timeoutMs: DOCTOR_TIMEOUT_MS })("tabhand", 1);
-  if (r.ok) return `search: ${backend} ok`;
-  if (backend === "searxng" && (r.code === "UNREACHABLE" || r.code === "TIMEOUT")) return `search: searxng error NEED_SETUP. hint: searxng is not answering; ${SETUP_HINT}`;
-  return `search: ${backend} ${r.line}`;
+/** The `search: <backend> ok|<problem>` line of doctor: one check under 3 s that never sends a query. Brave is never called, only its key is looked up. */
+export async function searchDoctorLine(overrides: Partial<SearchDeps> = {}): Promise<string> {
+  const deps: SearchDeps = { fetch: (...a) => fetch(...a), setting: () => undefined, maxBytes: 1_000_000, ...overrides, timeoutMs: DOCTOR_TIMEOUT_MS };
+  const name = backendName(deps.setting);
+  const backend = backendFor(name);
+  try {
+    return `search: ${name} ok${await backend.doctor(deps)}`;
+  } catch (e) {
+    const o = outcomeFor(backend, e);
+    return `search: ${name} ${o.ok ? "" : o.line}`;
+  }
 }
 
 const ENGINE_HOST = /(^|\.)(google\.[a-z.]+|duckduckgo\.com|gstatic\.com|googleusercontent\.com)$/i;
@@ -237,6 +311,8 @@ export function extractTabResults(outline: string, limit: number): SearchItem[] 
     } catch {
       continue;
     }
+    // a clipped href (older extension) would send the reader to a wrong address
+    if (m[2]!.endsWith("...") || (m[2]!.length === 300 && m[2]!.endsWith("~"))) continue;
     let u: URL;
     try {
       u = new URL(m[2]!);
@@ -246,7 +322,7 @@ export function extractTabResults(outline: string, limit: number): SearchItem[] 
     }
     if ((u.protocol !== "http:" && u.protocol !== "https:") || ENGINE_HOST.test(u.hostname) || seen.has(u.href) || !title.trim()) continue;
     seen.add(u.href);
-    const it = item(title, u.href, "");
+    const it = toSearchItem(title, u.href, "");
     if (it) items.push(it);
     if (items.length >= limit) break;
   }

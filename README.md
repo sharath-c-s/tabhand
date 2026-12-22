@@ -110,7 +110,7 @@ A failure is one line, `error <CODE>. hint: <text>`, with a non-zero exit status
 Privacy: the default backend sends your query to Exa's hosted endpoint (`https://mcp.exa.ai/mcp`), with no key and no account. Turn that off with `tabhand config set search.backend off`, or pick another backend. Backends:
 
 - `exa` (default): one JSON-RPC `tools/call` to Exa's free hosted MCP server.
-- `searxng`: your own instance. `tabhand config set search.backend searxng` and `tabhand config set search.searxng_url http://127.0.0.1:8080`. The instance must allow the `json` format. This is the only URL tabhand fetches without the public-address check, because it is a sidecar you run yourself.
+- `searxng`: your own instance. `tabhand config set search.backend searxng` and `tabhand config set search.searxng_url http://127.0.0.1:8888`. The instance must allow the `json` format. This is the only URL tabhand fetches without the public-address check, because it is a sidecar you run yourself.
 - `brave`: Brave Search API. `tabhand config set search.backend brave` and `tabhand config set search.brave_key <key>`.
 - `off`: `search` answers `error NEED_SETUP` with the hint `tabhand config set search.backend exa|searxng|brave`.
 
@@ -120,7 +120,7 @@ Requests time out at 15 s and bodies are cut off at 1 MB. Errors are one line, `
 
 None of this is needed for the default setup. Each part works alone.
 
-- Docker SearXNG: `tabhand setup search` prints the commands and changes nothing. It prints `docker compose -f <repo>/docker/searxng/compose.yml up -d`, then `tabhand config set search.backend searxng` and `tabhand config set search.searxng_url http://127.0.0.1:8888`. The compose file runs the official `searxng/searxng` image only, bound to `127.0.0.1:8888`, with a mounted `settings.yml` that keeps the default engines, enables the json format and turns the limiter and image proxy off. No tabhand code runs in Docker. Change `secret_key` in `docker/searxng/settings.yml` if other users can reach the machine.
+- Docker SearXNG: `tabhand setup search` prints the commands and changes nothing. It prints `docker compose -f <repo>/docker/searxng/compose.yml up -d`, then `tabhand config set search.backend searxng` and `tabhand config set search.searxng_url http://127.0.0.1:8888`. The compose file runs the official `searxng/searxng` image only, bound to `127.0.0.1:8888`, with a mounted `settings.yml` that keeps the default engines, enables the json format and turns the limiter and image proxy off. No tabhand code runs in Docker. The image is pinned to a released tag. The compose file reads `SEARXNG_SECRET` from the environment, so `tabhand setup search` also prints `export SEARXNG_SECRET=$(openssl rand -hex 32)`: run it in the same shell before `docker compose up`.
 - Doctor: `tabhand doctor` adds one line, `search: <backend> ok` or the problem, from a live check of at most 3 s (Exa and SearXNG ask a tiny query, Brave only reports that a key is present). A stopped SearXNG reports `NEED_SETUP` with the setup hint.
 - Search in a real tab: `tabhand search <query> --tab [--profile p]` opens the engine page of `search.tab_engine` (`google` or `duckduckgo`, plain search url) in a background tab of the chosen or default profile, collects the external result links (title and url, engine links skipped), and closes that tab. The first line is `via tab <profile>`. Use it only when you want the results of the browser itself, for example a signed-in or regional view. It needs an extension built with this version: reload it with `tabhand reload-extension`.
 - YouTube captions: when `yt-dlp` is on PATH, `tabhand read https://www.youtube.com/watch?v=<id>` runs `yt-dlp --skip-download` for English subtitles (manual first, auto second), prints them as plain text without timestamps and repeated lines, and starts with `via yt-dlp captions`. The call times out at 60 s and its temp dir is removed. Without `yt-dlp`, or when it finds no subtitles, the normal read runs.
@@ -135,7 +135,6 @@ None of this is needed for the default setup. Each part works alone.
 | `search.searxng_url` | an http(s) url | unset |
 | `search.brave_key` | the Brave API key (secret) | unset |
 | `search.tab_engine` | `google`, `duckduckgo` (page used by `search --tab`) | `google` |
-| `fetch.escalate` | `routed` (reserved, nothing reads it yet) | `routed` |
 
 ## Page access
 
@@ -150,4 +149,4 @@ Browsers may sleep background tabs. tabhand reloads a sleeping tab and waits up 
 
 1. `npm run build`
 2. `launchctl kickstart -k gui/$(id -u)/com.tabhand.daemon` to restart the server (extensions reconnect within 20 s).
-3. Run `tabhand reload-extension`  to reload the extension without clicking in the extensions page.
+3. Run `tabhand reload-extension` to reload the extension without clicking in the extensions page.

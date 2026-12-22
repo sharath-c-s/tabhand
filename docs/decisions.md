@@ -12,7 +12,7 @@ Decision: acts try the DOM path (native setter plus events) and escalate to trus
 Why: the DOM path is fast and shows no debugging banner. The debugger is needed only for masked and controlled inputs.
 Rejected: debugger for every act (banner, slower). DOM only (fails on controlled inputs).
 
-## CLI first, five verbs plus a 6-tool MCP facade (2026-12-22)
+## CLI first, seven names plus a 6-tool MCP facade (2026-12-22)
 
 Decision: agents use `tabs`, `open`, `read`, `act`, `shot`, `search` and `admin`, as a CLI over `POST /rpc` or as 6 MCP tools with the same fields (`admin` is CLI and `/rpc` only, so `search` fits in six tools).
 Why: 17 tools and pretty JSON cost many tokens per session. A CLI with compact text output is the lightest interface.

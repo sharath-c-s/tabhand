@@ -9,14 +9,13 @@ import type { WebCode } from "./web-error.js";
 import { guardUrl } from "./guard.js";
 import type { Lookup } from "./guard.js";
 import { htmlToText } from "./html.js";
+import { webLimit } from "./limiter.js";
 import { nodeTransport } from "./transport.js";
 import type { Transport } from "./transport.js";
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const DEADLINE_MS = 15_000;
 const MAX_HOPS = 5;
-const MAX_ACTIVE = 4;
-const MAX_PER_HOST = 2;
 
 export interface WebDeps {
   lookup: Lookup;
@@ -104,41 +103,6 @@ function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Counts running fetches overall and per host; a call over a limit waits in order instead of failing. */
-function createLimiter(maxActive: number, maxPerHost: number) {
-  let active = 0;
-  const perHost = new Map<string, number>();
-  const waiting: { host: string; go: () => void }[] = [];
-  const free = (host: string): boolean => active < maxActive && (perHost.get(host) ?? 0) < maxPerHost;
-  const take = (host: string): void => {
-    active++;
-    perHost.set(host, (perHost.get(host) ?? 0) + 1);
-  };
-  function pump(): void {
-    for (let i = 0; i < waiting.length; ) {
-      const w = waiting[i]!;
-      if (free(w.host)) {
-        waiting.splice(i, 1);
-        take(w.host);
-        w.go();
-      } else i++;
-    }
-  }
-  return async function run<T>(host: string, fn: () => Promise<T>): Promise<T> {
-    if (free(host) && waiting.length === 0) take(host);
-    else await new Promise<void>((go) => (waiting.push({ host, go }), pump()));
-    try {
-      return await fn();
-    } finally {
-      active--;
-      const n = (perHost.get(host) ?? 1) - 1;
-      if (n <= 0) perHost.delete(host);
-      else perHost.set(host, n);
-      pump();
-    }
-  };
-}
-
 export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string) => Promise<WebOutcome> {
   const deps: WebDeps = {
     lookup: (host) => dnsLookup(host, { all: true, verbatim: true }),
@@ -149,7 +113,6 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     userAgent: `tabhand/${VERSION} (+https://github.com/sharath-c-s/tabhand)`,
     ...overrides,
   };
-  const limit = createLimiter(MAX_ACTIVE, MAX_PER_HOST);
   const cooldowns = new Map<string, number>();
 
   const checkCooldown = (host: string): void => {
@@ -285,7 +248,7 @@ export function createWebReader(overrides: Partial<WebDeps> = {}): (url: string)
     };
     if (isReddit(start.hostname)) return fail(new WebError("BLOCKED", { hint: REDDIT_HINT }));
     try {
-      return await limit(start.hostname, async () => {
+      return await webLimit(start.hostname, async () => {
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), deps.deadlineMs);
         try {

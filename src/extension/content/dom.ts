@@ -518,7 +518,9 @@ export function buildOutline(state: RefState, root: ParentNode, opts: WalkOption
     if (role === "button" || (tag === "a" && el.hasAttribute("href")) || role === "link") {
       if (!isVisible(el)) return null;
       if (hasSize(el)) {
-        nodes.push({ depth, ref: refFor(state, el), text: `${role} ${quote(accessibleName(el))}${opts.hrefs && tag === "a" ? ` href=${clip((el as HTMLAnchorElement).href, 300)}` : ""}` });
+        // a requested href is never clipped (a clipped address would be wrong); a link with an address over 2048 characters is left out
+        const href = opts.hrefs && tag === "a" ? (el as HTMLAnchorElement).href : undefined;
+        if (href === undefined || href.length <= 2048) nodes.push({ depth, ref: refFor(state, el), text: `${role} ${quote(accessibleName(el))}${href === undefined ? "" : ` href=${href}`}` });
       }
       return depth;
     }

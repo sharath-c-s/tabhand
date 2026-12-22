@@ -63,7 +63,7 @@ describe("old extensions in doctor", () => {
 
   it("prints version, build id and ports first, and says when nothing is connected", async () => {
     const bridge: Driver = { profiles: () => [], request: async () => [] };
-    const out = await createVerbs(bridge, { searchDeps: { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }.searchDeps, info: () => ({ wsPort: 18765, mcpPort: 18766 }) }).run("admin", { action: "doctor" });
+    const out = await createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch }, info: () => ({ wsPort: 18765, mcpPort: 18766 }) }).run("admin", { action: "doctor" });
     expect(out.split("\n")[0]).toMatch(/^tabhand \S+ build \S+ ports ws:18765 mcp:18766$/);
     expect(out).toContain("no browser connected");
   });

@@ -132,7 +132,7 @@ async function fake(profiles: string[], handler: (m: string, p: Record<string, u
     },
   } as unknown as Bridge;
   const store = await openStore(":memory:");
-  return { verbs: createVerbs(bridge, { store, searchDeps: { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }.searchDeps }), store, calls };
+  return { verbs: createVerbs(bridge, { store, searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }), store, calls };
 }
 
 describe("open routing", () => {

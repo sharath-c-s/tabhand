@@ -1,5 +1,6 @@
 /** Text for `tabhand setup <browser>` and the PATH line of `tabhand doctor`. Pure: nothing here changes the machine. */
 import { join } from "node:path";
+import { SEARXNG_SIDECAR_URL } from "./web/search.js";
 
 interface ChromiumSetup {
   name: string;
@@ -25,9 +26,10 @@ export function setupSteps(browser: string | undefined, distDir: string): string
     return [
       "Optional local SearXNG for `tabhand search`. This prints commands only and changes nothing. Needs Docker.",
       numbered([
+        "export SEARXNG_SECRET=$(openssl rand -hex 32)",
         `docker compose -f ${join(distDir, "..", "docker", "searxng", "compose.yml")} up -d`,
         "tabhand config set search.backend searxng",
-        "tabhand config set search.searxng_url http://127.0.0.1:8888",
+        `tabhand config set search.searxng_url ${SEARXNG_SIDECAR_URL}`,
       ]),
     ].join("\n");
   }

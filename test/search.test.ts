@@ -3,7 +3,7 @@ import type { Bridge } from "../src/server/bridge.js";
 import { openStore } from "../src/server/store.js";
 import type { Store } from "../src/server/store.js";
 import { UsageError, createVerbs } from "../src/server/verbs.js";
-import { createSearch, parseExaText } from "../src/server/web/search.js";
+import { createSearcher, parseExaText } from "../src/server/web/search.js";
 
 interface Call {
   url: string;
@@ -187,7 +187,7 @@ describe("search: searxng and brave", () => {
   });
 
   it("an unknown backend value in the db is NEED_SETUP, never a request", async () => {
-    const search = createSearch({ setting: (k) => (k === "search.backend" ? "bing" : undefined), fetch: (() => Promise.reject(new Error("no network in tests"))) as unknown as typeof fetch });
+    const search = createSearcher({ setting: (k) => (k === "search.backend" ? "bing" : undefined), fetch: (() => Promise.reject(new Error("no network in tests"))) as unknown as typeof fetch });
     const r = await search("q");
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe("NEED_SETUP");
@@ -215,7 +215,7 @@ describe("search history", () => {
 describe("config verb", () => {
   it("list shows defaults, get reads one key, set validates and stores", async () => {
     const { verbs, store } = await setup();
-    expect(await verbs.run("config", { action: "list" })).toBe("search.backend = exa (default)\nsearch.searxng_url = (unset)\nsearch.tab_engine = google (default)\nsearch.brave_key = (unset)\nfetch.escalate = routed (default)");
+    expect(await verbs.run("config", { action: "list" })).toBe("search.backend = exa (default)\nsearch.searxng_url = (unset)\nsearch.tab_engine = google (default)\nsearch.brave_key = (unset)");
     expect(await verbs.run("config", { action: "set", key: "search.backend", value: "Brave" })).toBe("search.backend = brave");
     expect(await verbs.run("config", { action: "get", key: "search.backend" })).toBe("search.backend = brave");
     expect(store.getSetting("search.backend")).toBe("brave");

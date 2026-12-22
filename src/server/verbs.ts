@@ -16,7 +16,7 @@ import type { FormField, Step } from "./render.js";
 import type { Store } from "./store.js";
 import { readUpload } from "./upload.js";
 import type { WebDeps, WebOutcome } from "./web/index.js";
-import type { Run } from "./web/captions.js";
+import type { RunYtDlp } from "./web/captions.js";
 import type { SearchDeps, SearchItem, SearchOutcome } from "./web/search.js";
 
 const READ_TIMEOUT_MS = 30_000;
@@ -197,7 +197,7 @@ export interface VerbsOptions {
   /** Test seam for `search`: fetch and limits. Settings always come from the store. */
   searchDeps?: Partial<SearchDeps>;
   /** Test seam for the yt-dlp call behind `read <youtube watch url>`. */
-  captionsRun?: Run;
+  captionsRun?: RunYtDlp;
 }
 
 /** What a verb call tells the history; filled in by the handlers as they learn it. */
@@ -396,7 +396,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
   let searcher: Promise<{ run: (q: string, limit?: number) => Promise<SearchOutcome>; render: (items: SearchItem[]) => string }> | undefined;
   /** Dynamic on purpose, like the web reader: the search module loads on the first search. */
   const loadSearch = () =>
-    (searcher ??= import("./web/search.js").then((m) => ({ run: m.createSearch({ setting: (k) => store?.getSetting(k), ...opts.searchDeps }), render: m.renderSearch })));
+    (searcher ??= import("./web/search.js").then((m) => ({ run: m.createSearcher({ setting: (k) => store?.getSetting(k), ...opts.searchDeps }), render: m.renderSearch })));
 
   /** `search --tab`: the browser's own engine in a background tab of the chosen or default profile; only the tab opened here is closed. */
   async function searchViaTab(a: Args<"search">): Promise<string | Outcome> {
@@ -415,6 +415,10 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       await call(t, "tab_close", {}).catch(() => {});
     }
     const items = mod.extractTabResults(text, a.limit ?? mod.SEARCH_DEFAULT_LIMIT);
+    if (!items.length) {
+      noteHistory({ error: "EMPTY" });
+      return { text: mod.TAB_EMPTY_LINE, failed: true };
+    }
     return `via tab ${label}\n${wrapUntrusted("search", "", mod.renderSearch(items))}`;
   }
 
@@ -464,7 +468,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       }
     }
     if (!p) {
-      const cap = await (await import("./web/captions.js")).readCaptions(a.handle, opts.captionsRun);
+      const cap = await (await import("./web/captions.js")).readYoutubeCaptions(a.handle, opts.captionsRun);
       if (cap !== undefined) {
         noteHistory({ url: a.handle });
         p = { tabId: "web", url: a.handle, notes: "", preamble: "via yt-dlp captions\n", body: a.find ? filterLines(cap, a.find) || "(no line matches)" : cap };
@@ -619,7 +623,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     lines.push(
       store ? `store: ${store.path} routes:${store.counts().routes} history:${store.counts().history} default profile: ${store.defaultProfile() ?? "none"}` : "store: unavailable",
     );
-    lines.push(await (await import("./web/search.js")).doctorSearch({ setting: (k) => store?.getSetting(k), ...opts.searchDeps }));
+    lines.push(await (await import("./web/search.js")).searchDoctorLine({ setting: (k) => store?.getSetting(k), ...opts.searchDeps }));
     if (bridge.profiles().length === 0) lines.push("no browser connected: run `tabhand setup <browser>`");
     return lines.join("\n");
   }

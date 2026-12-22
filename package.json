@@ -3,17 +3,10 @@
   "version": "0.0.1",
   "description": "Browser bridge that lets coding agents drive tabs in Dia, Chrome, Brave, Firefox and Safari",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/sharath-c-s/tabhand.git"
-  },
+  "repository": { "type": "git", "url": "git+https://github.com/sharath-c-s/tabhand.git" },
   "homepage": "https://github.com/sharath-c-s/tabhand#readme",
-  "bugs": {
-    "url": "https://github.com/sharath-c-s/tabhand/issues"
-  },
-  "engines": {
-    "node": ">=22.13"
-  },
+  "bugs": { "url": "https://github.com/sharath-c-s/tabhand/issues" },
+  "engines": { "node": ">=22.13" },
   "type": "module",
   "bin": {
     "tabhand": "dist/cli.js"

@@ -284,7 +284,7 @@ export function createSafari(opts: SafariOptions = {}): SafariDriver {
         return tabsList();
       case "caps": {
         const p = await automationProblem();
-        return { browser: SAFARI, debugger: false, documentIds: false, groups: false, groupNames: false, ...(p ? { problem: p } : {}) } satisfies Caps & { problem?: string };
+        return { browser: SAFARI, debugger: false, documentIds: false, groups: false, groupStyle: false, ...(p ? { problem: p } : {}) } satisfies Caps & { problem?: string };
       }
       case "tab_open": {
         const p = methods.tab_open.params.parse(params);

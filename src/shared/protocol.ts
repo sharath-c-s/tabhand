@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GROUP_COLORS, LABEL_MAX, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_MAX_MS } from "./constants.js";
+import { GROUP_COLORS, GROUP_NAME_MAX, GROUP_TABS_MAX, LABEL_MAX, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_MAX_MS } from "./constants.js";
 
 export const hello = z.object({
   type: z.literal("hello"),
@@ -48,12 +48,12 @@ const observeParams = z.object({
   all: z.boolean().optional().describe("Keep every console line and request, not only errors, warnings and failed or 4xx/5xx requests (default false)."),
 });
 const tabGroupParams = z.object({
-  tabIds: z.array(z.number().int()).min(1).max(500),
+  tabIds: z.array(z.number().int()).min(1).max(GROUP_TABS_MAX),
   groupId: z.number().int().nonnegative().optional(),
-  title: z.string().max(200).optional(),
+  title: z.string().max(GROUP_NAME_MAX).optional(),
   color: z.enum(GROUP_COLORS).optional(),
 });
-const tabUngroupParams = z.object({ tabIds: z.array(z.number().int()).min(1).max(500) });
+const tabUngroupParams = z.object({ tabIds: z.array(z.number().int()).min(1).max(GROUP_TABS_MAX) });
 const uploadParams = z.object({
   tabId: z.number().int(),
   ref,

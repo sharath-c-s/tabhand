@@ -18,15 +18,15 @@ export function detectBrowser(nav: NavigatorLike): string {
 
 /**
  * `debugger` is feature-detected. `documentIds` starts as an assumption and becomes a fact after the first
- * executeScript result: pass `seen` once a result is known to carry (or lack) a documentId. `groupNames` needs an async permission check, so the caller passes it.
+ * executeScript result: pass `seen` once a result is known to carry (or lack) a documentId. `groupStyle` and `browserSession` need async calls, so the caller adds them.
  */
-export function computeCaps(nav: NavigatorLike, api: { debugger?: { attach?: unknown }; tabs?: { group?: unknown } }, seen?: boolean, groupNames = false): Caps {
+export function computeCaps(nav: NavigatorLike, api: { debugger?: { attach?: unknown }; tabs?: { group?: unknown } }, seen?: boolean): Omit<Caps, "browserSession"> {
   const browser = detectBrowser(nav);
   return {
     browser,
     debugger: typeof api.debugger?.attach === "function",
     documentIds: seen ?? browser !== "firefox",
     groups: typeof api.tabs?.group === "function",
-    groupNames,
+    groupStyle: false,
   };
 }

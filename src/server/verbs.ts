@@ -3,10 +3,11 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { GROUP_COLORS, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_DEFAULT_MS, WAIT_MAX_MS } from "../shared/constants.js";
+import { GROUP_COLORS, GROUP_NAME_MAX, GROUP_TABS_MAX, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_DEFAULT_MS, WAIT_MAX_MS } from "../shared/constants.js";
 import { BUILD_ID, VERSION } from "../shared/build-id.js";
-import { DEFAULT_CAPS, GROUPS_DIA, GROUPS_NAMES_HINT, GROUPS_NOT_SUPPORTED, GROUPS_RELOAD, SAFARI, normalizeCaps } from "../shared/caps.js";
+import { DEFAULT_CAPS, GROUPS_DIA, GROUPS_NOT_SUPPORTED, GROUPS_RELOAD, GROUPS_STYLE_HINT, SAFARI, groupNotFound, normalizeCaps } from "../shared/caps.js";
 import type { Caps } from "../shared/caps.js";
+import type { GroupColor } from "../shared/constants.js";
 import type { Method } from "../shared/protocol.js";
 import type { Driver } from "./bridge.js";
 import { CONFIG_KEYS, maskSecret } from "./config-keys.js";
@@ -57,13 +58,12 @@ export function wrapUntrusted(tabId: number | "*" | "web" | "search", url: strin
 
 const mode = z.enum(["outline", "form", "text"]);
 const profile = z.string().optional();
-const groupColor = z.string().optional();
 
 /** One zod shape per verb: the MCP tool inputs and the /rpc args are the same fields. */
 export const verbShapes = {
   tabs: {
-    filter: z.string().optional().describe("title or url substring"),
-    close: z.array(z.string()).optional().describe("handles to close"),
+    filter: z.string().optional(),
+    close: z.array(z.string()).optional(),
     group: z.string().optional(),
     ungroup: z.array(z.string()).optional(),
     closeGroup: z.string().optional(),
@@ -74,11 +74,11 @@ export const verbShapes = {
     in: z.string().optional().describe("tab to navigate instead"),
     profile,
     read: mode.optional(),
-    group: z.string().optional(),
-    color: groupColor,
+    group: z.string().max(GROUP_NAME_MAX).optional(),
+    color: z.enum(GROUP_COLORS).optional(),
   },
   read: {
-    handle: z.string().describe("profile:tabId (work:412) or an http(s) url"),
+    handle: z.string().describe("handle (work:412) or http(s) url"),
     mode: mode.optional(),
     find: z.string().optional(),
     max: z.number().int().positive().max(MAX_MAX).optional(),
@@ -88,7 +88,7 @@ export const verbShapes = {
   act: {
     handle: z.string(),
     steps: z.array(z.string()).min(1),
-    timeout: z.number().int().positive().max(WAIT_MAX_MS).optional().describe("ms for wait steps"),
+    timeout: z.number().int().positive().max(WAIT_MAX_MS).optional().describe("wait ms"),
   },
   shot: { handle: z.string() },
   search: {
@@ -297,7 +297,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     );
   }
 
-  /** Group of a row: the browser's title, else the name the store remembers, else its id. Undefined when ungrouped. */
+  /** Group of a row: the browser's title, else the name the store remembers for this session, else its id. Undefined when ungrouped. */
   const groupOf = (t: TabRow): string | undefined => {
     if (typeof t.groupId !== "number" || t.groupId < 0) return undefined;
     return t.groupTitle || store?.groupName(t.profile, t.groupId) || `group ${t.groupId}`;
@@ -307,19 +307,43 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     return `${t.profile}:${t.id}${g ? ` [${clip(g, 40)}]` : ""}  ${clip(t.title ?? "", 60)}  ${clip(t.url ?? "", 80)}`;
   };
 
-  /** Dia is refused before any tab opens or closes, by the peer-process identity only. */
-  async function refuseDia(profile: string): Promise<void> {
-    if ((await browserOfProfile(profile)) === "dia") throw new Error(GROUPS_DIA);
+  /**
+   * The one answer to "can this profile group tabs", for open, tabs and doctor. Every refusal comes from here and happens before a tab changes.
+   * `session` is the browser session id of the profile. `c` is a caps reply the caller already holds.
+   */
+  async function groupSupport(p: string, c?: Caps): Promise<{ groups: boolean; style: boolean; reason?: string; session?: string }> {
+    const no = (reason: string, session?: string) => ({ groups: false, style: false, reason, ...(session ? { session } : {}) });
+    if (labelOf(p) === SAFARI) return no(GROUPS_NOT_SUPPORTED);
+    if ((await browserOfProfile(p)) === "dia") return no(GROUPS_DIA);
+    const caps = c ?? (await readCaps(p));
+    // an extension without a session id predates this check, and so does one without the `caps` method
+    if (caps.browserSession === undefined) return no(GROUPS_RELOAD);
+    if (!caps.groups) return no(GROUPS_NOT_SUPPORTED, caps.browserSession);
+    return { groups: true, style: caps.groupStyle, session: caps.browserSession };
   }
 
-  /** Runs a tab group method; an extension that predates it answers `unknown method`, which becomes a reload hint. Dia's own rejection, even from an unidentified Dia, becomes NOT_SUPPORTED. */
-  async function groupRequest(profile: string, method: "tab_group" | "tab_ungroup", params: object): Promise<unknown> {
-    await refuseDia(profile);
+  /** The browser session id of a profile that can group tabs; throws the refusal otherwise. */
+  async function requireGroups(p: string): Promise<string> {
+    const s = await groupSupport(p);
+    if (!s.groups || s.session === undefined) throw new Error(s.reason ?? GROUPS_NOT_SUPPORTED);
+    return s.session;
+  }
+
+  /** Group ids are valid for one browser session. Forgets the stored ids of every profile in `rows` whose groups show no title, when the profile's session changed. */
+  async function dropStaleGroups(rows: TabRow[]): Promise<void> {
+    if (!store) return;
+    const untitled = new Set(rows.filter((r) => typeof r.groupId === "number" && r.groupId >= 0 && !r.groupTitle).map((r) => r.profile));
+    for (const p of untitled) store.dropStaleGroups(p, (await groupSupport(p).catch(() => undefined))?.session);
+  }
+
+  /** Runs a tab group method. A late `unknown method` becomes a reload hint, and Dia's own rejection (even from a Dia the peer lookup missed) becomes NOT_SUPPORTED. Both keep the extension's message after the hint. */
+  async function callGroupMethod(profile: string, method: "tab_group" | "tab_ungroup", params: object): Promise<unknown> {
     try {
       return await bridge.request(method, params, 30_000, profile);
     } catch (e) {
-      if (/Tab not found for session ID/i.test(msg(e))) throw new Error(GROUPS_DIA);
-      throw /unknown method/i.test(msg(e)) ? new Error(GROUPS_RELOAD) : e;
+      const note = ` (${clip(msg(e), 120)})`;
+      if (/Tab not found for session ID/i.test(msg(e))) throw new Error(GROUPS_DIA + note);
+      throw /unknown method/i.test(msg(e)) ? new Error(GROUPS_RELOAD + note) : e;
     }
   }
 
@@ -328,7 +352,8 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     for (const h of handles) {
       try {
         const t = await resolveHandle(h);
-        await runQueued(t.handle, () => groupRequest(t.profile, "tab_ungroup", { tabIds: [t.id] }));
+        await requireGroups(t.profile);
+        await runQueued(t.handle, () => callGroupMethod(t.profile, "tab_ungroup", { tabIds: [t.id] }));
         out.push(`ungrouped ${t.handle}`);
       } catch (e) {
         out.push(`error ${h}: ${msg(e)}`);
@@ -337,15 +362,17 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     return out;
   }
 
-  /** Closes only the tabs whose group is `name`. Several profiles holding that name need `profile`, so one call never closes tabs in two browsers. */
+  /** Closes only the tabs whose group is `name` in the current browser session. Several profiles holding that name need `profile`, so one call never closes tabs in two browsers. */
   async function closeGroupTabs(name: string, profile?: string): Promise<string[]> {
     const { tabs: all } = await listTabs(profile);
+    await dropStaleGroups(all);
     const hits = all.filter((t) => groupOf(t) === name);
     const profiles = [...new Set(hits.map((t) => t.profile))];
     if (profiles.length > 1) throw new UsageError(`group ${name} exists in several profiles (${profiles.join(", ")}); pass profile`);
-    if (!hits.length) return [`no tabs in group ${name}`];
-    await refuseDia(profiles[0]!);
+    if (!hits.length) throw new Error(groupNotFound(name));
+    await requireGroups(profiles[0]!);
     const out: string[] = [];
+    const failed: string[] = [];
     for (const h of hits) {
       const t = mk(h.profile, h.id);
       noteHistory({ profile: t.profile, tabId: t.id, url: h.url });
@@ -354,11 +381,14 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
         out.push(`closed ${t.handle}`);
         record("close", { profile: t.profile, tabId: t.id, url: h.url }, true);
       } catch (e) {
+        failed.push(t.handle);
         out.push(`error ${t.handle}: ${msg(e)}`);
         record("close", { profile: t.profile, tabId: t.id, url: h.url, error: clip(msg(e), 200) }, false);
       }
     }
-    store?.removeGroup(profiles[0]!, name);
+    // the group still exists when a close failed, so its name stays remembered
+    if (failed.length) out.push(`group ${name} kept: not closed ${failed.join(", ")}`);
+    else store?.removeGroup(profiles[0]!, name);
     record("group", { profile: profiles[0], url: `close ${name}` }, true);
     return out;
   }
@@ -382,6 +412,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     }
     if (a.close?.length) return out.join("\n");
     const { tabs: all, errors } = await listTabs(a.profile);
+    await dropStaleGroups(all);
     const f = a.filter ? lower(a.filter) : "";
     const lines = all
       .filter((t) => (!f || lower(t.title ?? "").includes(f) || lower(t.url ?? "").includes(f)) && (a.group === undefined || groupOf(t) === a.group))
@@ -432,70 +463,78 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     return pickDefaultProfile();
   }
 
-  /** Puts freshly opened tabs into the named group of their profile. Order: the stored id, then a browser group with that title (only visible when names are granted), else a new group. */
-  async function groupOpened(profile: string, name: string, color: string | undefined, ids: number[]): Promise<string> {
+  /** Puts freshly opened tabs into the named group of their profile. Order: the stored id of this browser session, then a browser group with that title (only visible when style is granted), else a new group. */
+  async function addOpenedTabsToGroup(profile: string, name: string, color: GroupColor | undefined, ids: number[], session: string): Promise<string> {
     const { tabs: rows } = await listTabs(profile);
+    await dropStaleGroups(rows);
     const inGroup = (id: number) => rows.filter((r) => r.groupId === id && !ids.includes(r.id));
     let groupId: number | undefined;
     const stored = store?.getGroup(profile, name);
     if (stored !== undefined) {
       const live = inGroup(stored);
-      // an id can be reused after a browser restart: a visible title that differs proves the mapping is stale
+      // a visible title that differs proves the mapping is stale; a group with no tab left is gone
       if (live.length && live.every((r) => !r.groupTitle || r.groupTitle === name)) groupId = stored;
       else store?.removeGroup(profile, name);
     }
     groupId ??= rows.find((r) => typeof r.groupId === "number" && r.groupId >= 0 && r.groupTitle === name && !ids.includes(r.id))?.groupId;
-    const r = (await groupRequest(profile, "tab_group", { tabIds: ids, ...(groupId !== undefined ? { groupId } : {}), title: name, ...(color ? { color } : {}) })) as { groupId: number; named: boolean };
-    store?.setGroup(profile, name, r.groupId);
+    const r = (await callGroupMethod(profile, "tab_group", { tabIds: ids, ...(groupId !== undefined ? { groupId } : {}), title: name, ...(color ? { color } : {}) })) as { groupId: number; named: boolean };
+    store?.setGroup(profile, name, r.groupId, session);
     const lines = [`group ${name} (${ids.length + (groupId === undefined ? 0 : inGroup(groupId).length)} tabs)${r.named ? " named in browser" : ""}`];
-    if (color && !r.named) lines.push(GROUPS_NAMES_HINT);
+    if (color && !r.named) lines.push(GROUPS_STYLE_HINT);
     record("group", { profile, tabId: ids[0], url: `open ${name}` }, true);
     return lines.join("\n");
   }
 
-  async function open(a: Args<"open">): Promise<string | Outcome> {
+  function validateOpen(a: Args<"open">): void {
     if (a.in && a.urls.length !== 1) throw new UsageError("open --in takes exactly one url");
     if (a.color && !a.group) throw new UsageError("open --color needs --group");
-    if (a.color && !(GROUP_COLORS as readonly string[]).includes(a.color)) throw new UsageError(`open --color must be one of ${GROUP_COLORS.join(", ")}`);
     if (a.group && a.in) throw new UsageError("open --group cannot be used with --in");
-    const opened: { tab: TabRef; info: TabRow }[] = [];
-    let targets: (string | undefined)[] | undefined;
-    if (a.group) {
-      // one group lives in one profile: resolve every url first so a mixed call fails before any tab opens
-      targets = [];
-      for (const url of a.urls) targets.push(a.profile ?? (await profileFor(url)));
-      const names = [...new Set(targets.map((t) => (t ? labelOf(t) : lower(bridge.profiles()[0] ?? ""))))];
-      if (names.length > 1) throw new UsageError(`open --group needs every url in one profile, but the urls go to ${names.join(", ")}; pass profile`);
-      if (names[0] === SAFARI) throw new Error(GROUPS_NOT_SUPPORTED);
-      await refuseDia(targets[0] ?? bridge.profiles()[0] ?? "");
-    }
+    if (a.group && a.urls.length > GROUP_TABS_MAX) throw new UsageError(`open --group takes at most ${GROUP_TABS_MAX} urls`);
+  }
+
+  /** For --group: resolves the profile of every url first, so a mixed call or a profile that cannot group fails before any tab opens. */
+  async function planGroup(a: Args<"open">): Promise<{ targets: (string | undefined)[]; profile: string; session: string }> {
+    const targets: (string | undefined)[] = [];
+    for (const url of a.urls) targets.push(a.profile ?? (await profileFor(url)));
+    const names = [...new Set(targets.map((t) => (t ? labelOf(t) : lower(bridge.profiles()[0] ?? ""))))];
+    if (names.length > 1) throw new UsageError(`open --group needs every url in one profile, but the urls go to ${names.join(", ")}; pass profile`);
+    const profile = names[0]!;
+    return { targets, profile, session: await requireGroups(profile) };
+  }
+
+  async function openTabs(a: Args<"open">, targets: (string | undefined)[] | undefined): Promise<{ tab: TabRef; info: TabRow }[]> {
     if (a.in) {
       const t = await resolveHandle(a.in);
       const info = (await runQueued(t.handle, () => call(t, "navigate", { url: a.urls[0]! }, 60_000))) as TabRow;
-      opened.push({ tab: t, info });
-    } else {
-      for (const [i, url] of a.urls.entries()) {
-        const target = targets ? targets[i] : (a.profile ?? (await profileFor(url)));
-        const info = (await bridge.request("tab_open", { url, active: false }, 60_000, target)) as TabRow;
-        const p = target ? labelOf(target) : lower(bridge.profiles()[0] ?? "");
-        opened.push({ tab: mk(p, info.id), info });
-      }
+      return [{ tab: t, info }];
     }
+    const opened: { tab: TabRef; info: TabRow }[] = [];
+    for (const [i, url] of a.urls.entries()) {
+      const target = targets ? targets[i] : (a.profile ?? (await profileFor(url)));
+      const info = (await bridge.request("tab_open", { url, active: false }, 60_000, target)) as TabRow;
+      const p = target ? labelOf(target) : lower(bridge.profiles()[0] ?? "");
+      opened.push({ tab: mk(p, info.id), info });
+    }
+    return opened;
+  }
+
+  async function open(a: Args<"open">): Promise<string | Outcome> {
+    validateOpen(a);
+    const plan = a.group ? await planGroup(a) : undefined;
+    const opened = await openTabs(a, plan?.targets);
     noteHistory({ profile: opened[0]!.tab.profile, tabId: opened[0]!.tab.id, url: opened[0]!.info.url });
     const lines = opened.map(({ tab, info }) => `${tab.handle}  ${clip(info.title ?? "", 60)}  ${clip(info.url ?? "", 80)}`);
     const parts = [wrapUntrusted("*", "", lines.join("\n"))];
-    let groupFailed = false;
-    if (a.group) {
+    if (plan && a.group) {
       try {
-        parts.push(await groupOpened(opened[0]!.tab.profile, a.group, a.color, opened.map((o) => o.tab.id)));
+        parts.push(await addOpenedTabsToGroup(opened[0]!.tab.profile, a.group, a.color, opened.map((o) => o.tab.id), plan.session));
       } catch (e) {
         // the tabs are open already: report them together with the failure so the caller can still use or close them
         parts.push(msg(e));
         noteHistory({ error: clip(msg(e), 200) });
-        groupFailed = true;
+        return { text: parts.join("\n"), failed: true };
       }
     }
-    if (groupFailed) return { text: parts.join("\n"), failed: true };
     if (a.read) for (const { tab } of opened) parts.push(await read({ handle: tab.handle, mode: a.read }));
     return parts.join("\n");
   }
@@ -738,11 +777,11 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       try {
         const c = await readCaps(p);
         kind = await browserOfProfile(p);
-        const dia = kind === "dia";
-        line = `${lower(p)} ${kind ?? `${c.browser}?`} debugger:${yn(c.debugger)} documentIds:${yn(c.documentIds)} groups:${yn(c.groups && !dia)} names:${yn(c.groupNames && !dia)} ${c.problem ?? "ok"}`;
+        const g = await groupSupport(p, c);
+        line = `${lower(p)} ${kind ?? `${c.browser}?`} debugger:${yn(c.debugger)} documentIds:${yn(c.documentIds)} groups:${yn(g.groups)} style:${yn(g.style)} ${c.problem ?? "ok"}`;
       } catch (e) {
         kind = await browserOfProfile(p);
-        line = `${lower(p)} ${kind ?? "?"} debugger:? documentIds:? groups:? names:? ${clip(msg(e), 200)}`;
+        line = `${lower(p)} ${kind ?? "?"} debugger:? documentIds:? groups:? style:? ${clip(msg(e), 200)}`;
       }
       lines.push(def !== undefined && kind === def ? `${line} default` : line);
     }

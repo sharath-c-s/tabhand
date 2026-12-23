@@ -9,7 +9,7 @@ import { computeCaps } from "./detect-browser.js";
 import type { Field, OutlineNode } from "./content/dom.js";
 import { waitForOpenedTab as waitForOpenedTabIn, waitComplete as waitCompleteIn } from "./tab-load.js";
 import { observeTab } from "./observe.js";
-import { groupColumns, namesGranted, tabGroup, tabUngroup } from "./groups.js";
+import { addTabsToGroup, browserSessionId, groupFieldsFor, removeTabsFromGroup, styleGranted } from "./groups.js";
 import type { GroupsApi } from "./groups.js";
 import { BUILD_ID } from "../shared/build-id.js";
 import { noDebugger } from "../shared/caps.js";
@@ -202,7 +202,7 @@ async function handle(method: string, params: unknown): Promise<unknown> {
       methods.tabs_list.params.parse(params);
       // TODO(P3): restrict to shared tabs
       const tabs = await chrome.tabs.query({});
-      const cols = await groupColumns(groupsApi(), tabs);
+      const cols = await groupFieldsFor(groupsApi(), tabs);
       return tabs.map((t, i) => ({ ...toTabInfo(t), ...cols[i] }));
     }
     case "tab_open": {
@@ -217,9 +217,9 @@ async function handle(method: string, params: unknown): Promise<unknown> {
       return { tabId: p.tabId, closed: true };
     }
     case "tab_group":
-      return tabGroup(groupsApi(), methods.tab_group.params.parse(params));
+      return addTabsToGroup(groupsApi(), methods.tab_group.params.parse(params));
     case "tab_ungroup":
-      return tabUngroup(groupsApi(), methods.tab_ungroup.params.parse(params));
+      return removeTabsFromGroup(groupsApi(), methods.tab_ungroup.params.parse(params));
     case "navigate": {
       const p = methods.navigate.params.parse(params);
       assertHttpUrl(p.url);
@@ -311,7 +311,7 @@ async function handle(method: string, params: unknown): Promise<unknown> {
     }
     case "caps": {
       methods.caps.params.parse(params);
-      return { ...caps(), groupNames: await namesGranted(groupsApi()) };
+      return { ...caps(), groupStyle: await styleGranted(groupsApi()), browserSession: await browserSessionId(chrome.storage.session) };
     }
     case "extension_reload": {
       methods.extension_reload.params.parse(params);

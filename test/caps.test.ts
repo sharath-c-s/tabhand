@@ -25,9 +25,9 @@ describe("detectBrowser", () => {
 describe("computeCaps", () => {
   it("detects the debugger by feature and documentIds by evidence, assuming from the browser until seen", () => {
     const chrome = brands("Google Chrome");
-    expect(computeCaps(chrome, { debugger: { attach: () => 1 } })).toEqual({ browser: "chrome", debugger: true, documentIds: true, groups: false, groupNames: false });
+    expect(computeCaps(chrome, { debugger: { attach: () => 1 } })).toEqual({ browser: "chrome", debugger: true, documentIds: true, groups: false, groupStyle: false });
     const ff = { userAgent: "Firefox/128.0" };
-    expect(computeCaps(ff, {})).toEqual({ browser: "firefox", debugger: false, documentIds: false, groups: false, groupNames: false });
+    expect(computeCaps(ff, {})).toEqual({ browser: "firefox", debugger: false, documentIds: false, groups: false, groupStyle: false });
     expect(computeCaps(ff, {}, true).documentIds).toBe(true);
     expect(computeCaps(chrome, { debugger: { attach: () => 1 } }, false).documentIds).toBe(false);
   });
@@ -40,7 +40,7 @@ describe("computeCaps", () => {
 describe("normalizeCaps", () => {
   it("fills anything missing from the old-extension default", () => {
     expect(normalizeCaps(undefined)).toEqual(DEFAULT_CAPS);
-    expect(normalizeCaps({ browser: "firefox", debugger: false })).toEqual({ browser: "firefox", debugger: false, documentIds: true, groups: false, groupNames: false });
+    expect(normalizeCaps({ browser: "firefox", debugger: false })).toEqual({ browser: "firefox", debugger: false, documentIds: true, groups: false, groupStyle: false });
     expect(normalizeCaps({ browser: 5, debugger: "x" })).toEqual(DEFAULT_CAPS);
   });
 });
@@ -57,8 +57,8 @@ describe("old extensions in doctor", () => {
       },
     };
     const out = await createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }).run("admin", { action: "doctor" });
-    expect(out).toContain("work chromium? debugger:y documentIds:y groups:n names:n ok");
-    expect(out).toContain("ff firefox? debugger:n documentIds:n groups:n names:n ok");
+    expect(out).toContain("work chromium? debugger:y documentIds:y groups:n style:n ok");
+    expect(out).toContain("ff firefox? debugger:n documentIds:n groups:n style:n ok");
   });
 
   it("prints version, build id and ports first, and says when nothing is connected", async () => {
@@ -70,7 +70,7 @@ describe("old extensions in doctor", () => {
 
   it("a failing profile is reported as a problem on its line", async () => {
     const bridge: Driver = { profiles: () => ["A"], request: async () => { throw new Error("request timed out: caps (5000 ms)"); } };
-    expect(await createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }).run("admin", { action: "doctor" })).toContain("a ? debugger:? documentIds:? groups:? names:? request timed out");
+    expect(await createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }).run("admin", { action: "doctor" })).toContain("a ? debugger:? documentIds:? groups:? style:? request timed out");
   });
 });
 

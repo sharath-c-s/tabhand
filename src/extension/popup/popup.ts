@@ -1,6 +1,6 @@
 import { base32Decode } from "../../shared/base32.js";
 import { DEFAULT_PORT, LABEL_MAX, parsePort } from "../../shared/constants.js";
-import { wireGrant } from "./grant.js";
+import { wireGrantSafely } from "./grant.js";
 
 const secretEl = document.getElementById("secret") as HTMLInputElement;
 const labelEl = document.getElementById("label") as HTMLInputElement;
@@ -21,18 +21,22 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "session" && changes["status"]) showStatus(changes["status"].newValue);
 });
 
-await wireGrant(chrome.permissions, {
+await wireGrantSafely(chrome.permissions, {
   label: "page access",
   request: { origins: ["<all_urls>"] },
   button: document.getElementById("grant")!,
   state: document.getElementById("grant-state") as HTMLDivElement,
 });
-await wireGrant(chrome.permissions, {
-  label: "tab groups",
-  request: { permissions: ["tabGroups"] },
-  button: document.getElementById("grant-groups")!,
-  state: document.getElementById("grant-groups-state") as HTMLDivElement,
-});
+await wireGrantSafely(
+  chrome.permissions,
+  {
+    label: "tab groups",
+    request: { permissions: ["tabGroups"] },
+    button: document.getElementById("grant-groups")!,
+    state: document.getElementById("grant-groups-state") as HTMLDivElement,
+  },
+  chrome.runtime.getManifest().optional_permissions?.includes("tabGroups") === true,
+);
 
 document.getElementById("save")!.addEventListener("click", async () => {
   const port = parsePort(portEl.value.trim());

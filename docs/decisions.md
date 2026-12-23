@@ -44,6 +44,6 @@ Rejected: keeping Arc as an unlisted target (dead code). Asking the extension to
 
 ## Tab groups, optional tabGroups permission (2026-12-23)
 
-Decision: grouping uses `chrome.tabs.group` and `tabs.ungroup`, which need no permission. Naming and coloring use `chrome.tabGroups`, declared only in `optional_permissions` and granted in the popup. The daemon keeps group names in the store table `tab_groups`, so groups work before the grant.
+Decision: grouping uses `chrome.tabs.group` and `tabs.ungroup`, which need no permission. Naming and coloring use `chrome.tabGroups`, declared only in `optional_permissions` and granted in the popup. The daemon keeps group names in the store table `tab_groups`, so groups work before the grant. Each stored name carries the `browserSession` id of the extension (`chrome.storage.session`), because Chromium group ids last one browser session only: a mapping from another session is deleted, never used. One daemon function (`groupSupport`) decides whether a profile can group, so every refusal happens before a tab opens.
 Why: a new required permission can disable the extension or prompt on update, and the owner must not have to act in the browser for the core feature. The permissions list, the optional host permission and the key are unchanged.
 Rejected: a required `tabGroups` permission. Sniffing the browser from the userAgent (every call is feature-detected). Declaring `tabGroups` in the Firefox manifest (support as an optional permission there is unverified).

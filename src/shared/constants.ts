@@ -19,6 +19,9 @@ export const NO_CONTROLS_HINT = "no form controls found; the page may still be l
 /** Colors chrome.tabGroups accepts. */
 export const GROUP_COLORS = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"] as const;
 export type GroupColor = (typeof GROUP_COLORS)[number];
+/** Limits of one tab group call: the extension enforces them, and the daemon checks them before it opens any tab. */
+export const GROUP_NAME_MAX = 200;
+export const GROUP_TABS_MAX = 500;
 
 export const DEFAULT_PORT = 18765;
 export const DEFAULT_MCP_PORT = 18766;

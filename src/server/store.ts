@@ -45,9 +45,12 @@ export interface Store {
   getSetting(key: string): string | undefined;
   /** Undefined deletes the row. */
   setSetting(key: string, value: string | undefined): void;
-  /** Browser group id remembered for a named group of a profile. Ids live only as long as the browser session, so callers must check the group still exists. */
+  /** Browser group id remembered for a named group of a profile. Callers first run `dropStaleGroups`, so a row seen here belongs to the current browser session. */
   getGroup(profile: string, name: string): number | undefined;
-  setGroup(profile: string, name: string, groupId: number): void;
+  /** `session` is the browser session id the group id was issued in. */
+  setGroup(profile: string, name: string, groupId: number, session: string): void;
+  /** Deletes the profile's rows whose session is not `session` (including rows with none). An absent `session` deletes them all. */
+  dropStaleGroups(profile: string, session: string | undefined): void;
   removeGroup(profile: string, name: string): void;
   /** Name remembered for a browser group id of a profile. */
   groupName(profile: string, groupId: number): string | undefined;
@@ -143,6 +146,11 @@ export async function openStore(path: string, load: typeof loadSqlite = loadSqli
       PRAGMA user_version = 2;
     `);
   }
+  if (version < 3) {
+    const cols = db.prepare("PRAGMA table_info(tab_groups)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "browser_session")) db.exec("ALTER TABLE tab_groups ADD COLUMN browser_session TEXT");
+    db.exec("PRAGMA user_version = 3");
+  }
   const listRoutes = (): Route[] => db.prepare("SELECT pattern, profile, created FROM routes ORDER BY pattern").all() as unknown as Route[];
   return {
     path,
@@ -164,8 +172,11 @@ export async function openStore(path: string, load: typeof loadSqlite = loadSqli
       else db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
     },
     getGroup: (profile, name) => (db.prepare("SELECT group_id FROM tab_groups WHERE profile = ? AND name = ?").get(profile.toLowerCase(), name) as { group_id: number } | undefined)?.group_id,
-    setGroup(profile, name, groupId) {
-      db.prepare("INSERT INTO tab_groups (profile, name, group_id, created) VALUES (?, ?, ?, ?) ON CONFLICT(profile, name) DO UPDATE SET group_id = excluded.group_id").run(profile.toLowerCase(), name, groupId, new Date().toISOString());
+    setGroup(profile, name, groupId, session) {
+      db.prepare("INSERT INTO tab_groups (profile, name, group_id, created, browser_session) VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile, name) DO UPDATE SET group_id = excluded.group_id, browser_session = excluded.browser_session").run(profile.toLowerCase(), name, groupId, new Date().toISOString(), session);
+    },
+    dropStaleGroups(profile, session) {
+      db.prepare("DELETE FROM tab_groups WHERE profile = ? AND (browser_session IS NULL OR browser_session IS NOT ?)").run(profile.toLowerCase(), session ?? null);
     },
     removeGroup(profile, name) {
       db.prepare("DELETE FROM tab_groups WHERE profile = ? AND name = ?").run(profile.toLowerCase(), name);

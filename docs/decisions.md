@@ -47,3 +47,15 @@ Rejected: keeping Arc as an unlisted target (dead code). Asking the extension to
 Decision: grouping uses `chrome.tabs.group` and `tabs.ungroup`, which need no permission. Naming and coloring use `chrome.tabGroups`, declared only in `optional_permissions` and granted in the popup. The daemon keeps group names in the store table `tab_groups`, so groups work before the grant. Each stored name carries the `browserSession` id of the extension (`chrome.storage.session`), because Chromium group ids last one browser session only: a mapping from another session is deleted, never used. One daemon function (`groupSupport`) decides whether a profile can group, so every refusal happens before a tab opens.
 Why: a new required permission can disable the extension or prompt on update, and the owner must not have to act in the browser for the core feature. The permissions list, the optional host permission and the key are unchanged.
 Rejected: a required `tabGroups` permission. Sniffing the browser from the userAgent (every call is feature-detected). Declaring `tabGroups` in the Firefox manifest (support as an optional permission there is unverified).
+
+## Web client: read <url> and search (2026-12-22)
+
+Decision: `read <url>` fetches anonymously over plain HTTP (site APIs first, then HTML to text) and never uses the user's browser session. `open <url> --read text` is the only path that carries the user's login, and `read <url>` uses it automatically only for hosts with a route. `search` defaults to Exa's keyless hosted endpoint, with SearXNG (Docker) and Brave as options. Blocked pages get a typed error with a hint and a per-host cooldown, never a workaround.
+Why: the real browser already solves logged-in and blocked pages, so the HTTP path can stay light and honest. Keeping the two paths apart stops a prompt-injected URL from getting the user's cookies for free.
+Rejected: TLS impersonation, fake crawler user agents and JS challenge solving (evasion). A stealth headless browser and copying cookies into it (heavy, security risk). Reader services such as Jina (send URLs to a third party). Scraping DuckDuckGo HTML (against its terms).
+
+## Public repo with neutral names and a local store for personal data (2026-12-22)
+
+Decision: the repo is public, its main branch starts from one fresh commit, and code, tests and docs use neutral examples (`work`, `personal`). Personal routing (which hosts open in which profile), the default profile and history live only in the local `tabhand.db`.
+Why: the owner wanted to publish without exposing employer names, job sites or tab history.
+Rejected: publishing the full history (old commits named the owner's employer and job sites). Keeping personal routes in config files in the repo.

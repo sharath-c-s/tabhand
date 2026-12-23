@@ -24,7 +24,7 @@ Fix: do not touch manifest permissions or the key. Optional permissions are the 
 
 Symptom: `doctor` shows `chrome` for a Dia profile, or the wrong profile gets `default`.
 Cause: Dia and Chrome share Chromium brands, so the extension's own `caps.browser` cannot tell them apart.
-Fix: the daemon names the browser from the process that owns the extension socket (`lsof` on the peer port). If that lookup fails, `doctor` falls back to `caps.browser`.
+Fix: the daemon names the browser from the process that owns the extension socket (`lsof` on the peer port, then `ps` for its path). Map by the outermost `.app` bundle in that path, not the process name: Dia connects from `Dia.app/.../Browser Helper (Aperitif)`. If the lookup fails, `doctor` falls back to `caps.browser` shown with `?`.
 
 ## Background screenshot activates the tab
 
@@ -79,3 +79,21 @@ Fix: record handles from `open` and close exactly those.
 Symptom: `open --group` in Dia fails, or in older builds the tab opens and the group step reports `Tab not found for session ID: TabSessionID(value: <id>)`.
 Cause: Dia exposes `chrome.tabs.group` but rejects every extension call, for background and foreground tabs, with or without a window id, and after retries (checked 2026-12-23).
 Fix: none on our side. The daemon refuses Dia profiles for `open --group`, `tabs --ungroup` and `tabs --close-group` with `error NOT_SUPPORTED`, and maps the Dia error from an unidentified Dia to the same line. Use Chrome or Brave for groups.
+
+## npm install reformats package.json
+
+Symptom: a diff shows `repository`, `bugs` and `engines` expanded from one line to several.
+Cause: `npm install <pkg>` rewrites package.json in its own format.
+Fix: after adding a dependency, restore the one-line objects so the diff holds only the dependency line.
+
+## htmlparser2 slows down on deep nesting
+
+Symptom: a page with tens of thousands of nested tags makes `read <url>` take seconds and blocks the daemon.
+Cause: htmlparser2's own open-element stack is quadratic in depth, on top of any work in the emitter.
+Fix: keep the hard parse stop at depth 4096, the 512 render depth and the 200k element budget in `src/server/web/html.ts`. Do not raise them without a timing test.
+
+## MCP tools/list is at its size cap
+
+Symptom: the `tools/list` size test fails after a new tool field.
+Cause: the cap is 3200 bytes and the list is at 3197.
+Fix: shorten descriptions, or raise the cap on purpose and say why.

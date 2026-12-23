@@ -25,12 +25,13 @@ Branch at last update: `main`. Last update: 2026-12-22.
 
 ## Open threads
 
-- Live checks still missing: Safari via AppleScript, the Firefox build, the peer-process browser lookup (`lsof`) and the default browser read were never run against a real browser.
-- Arc support was removed on 2026-12-22 (see decisions). `dia://extensions` in `tabhand setup dia` is unverified.
-
-- `observe` and the Firefox build are verified only on Chromium profiles. Firefox and Safari have no live run.
+- Tab groups have never run live: both connected profiles are Dia, which rejects the group API. A live run needs a Chrome or Brave profile (`tabhand setup chrome`).
+- Safari via AppleScript and the Firefox build have no live run. `dia://extensions` in `tabhand setup dia` is unverified.
+- Search depends on Exa's keyless hosted endpoint, which has no SLA. On a rate limit or outage, switch with `tabhand config set search.backend searxng|brave`.
+- YouTube captions need `yt-dlp` on PATH. They have never run live.
+- The SearXNG compose file was checked as text only, never started.
 - Safari handles are positional. They shift when windows or tabs change.
-- A test that drives `background.ts` `exec` does not exist. Only the live smoke covers it.
+- The MCP `tools/list` is at 3197 of 3200 bytes. A new tool field needs shorter descriptions or a higher cap.
 
 ## Known bugs
 
@@ -48,6 +49,8 @@ Branch at last update: `main`. Last update: 2026-12-22.
 - `upload` cannot reach a hidden file input behind a button on some sites ("Attach files" on a freelance marketplace).
 - Client-side route changes can leave `read` stale until a screenshot is taken.
 - Closed listboxes can show up in the outline after several selects on one page.
+- A transient `caps` failure or an extension reload drops stored tab group names (safe: it never closes the wrong tabs), so `tabs` shows `[group <id>]` until the group is made again.
+- `search --tab` with Google can glue the result URL text onto the first title.
 - `shot` timed out three times on one heavy marketplace tab.
 
 ## Next ideas
@@ -64,3 +67,5 @@ Branch at last update: `main`. Last update: 2026-12-22.
 - Debugger typing without clearing first: on masked inputs it appended to the old value. Fixed by select-all and delete first.
 - Splicing page data into AppleScript source: rejected, injection risk. The driver uses argv items.
 - Running the CLI with sync `exec` in the smoke script: it blocked the fixture server in the same process. The script now runs the CLI async.
+- Tab groups in Dia (2026-12-23): `chrome.tabs.group` exists but fails with `Tab not found for session ID: TabSessionID(value: N)` for background tabs, for foreground tabs, with an explicit `createProperties.windowId`, and with retries over 5 s. Dia is refused instead.
+- Matching the peer process by name for browser identity: Dia connects from a helper named `Browser Helper (Aperitif)`. The daemon now maps the outermost `.app` bundle in the process path.

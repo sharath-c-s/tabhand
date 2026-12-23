@@ -30,7 +30,9 @@ export function normalizeCaps(raw: unknown): Caps {
 export const noDebugger = (browser: string): string => `not supported in ${browser}: needs the debugger API`;
 
 /** What a profile answers when its browser cannot group tabs; the same line from the extension, the osa driver and the daemon. */
-export const GROUPS_NOT_SUPPORTED = "error NOT_SUPPORTED. hint: tab groups need Chrome, Brave, Dia or Firefox with tab group support";
+export const GROUPS_NOT_SUPPORTED = "error NOT_SUPPORTED. hint: tab groups need Chrome, Brave or Firefox with tab group support";
+/** Dia exposes chrome.tabs.group but rejects it for extension calls ("Tab not found for session ID"), checked 2026-12-23. */
+export const GROUPS_DIA = "error NOT_SUPPORTED. hint: Dia rejects the extension tab group API; use Chrome or Brave for groups";
 /** An extension older than the daemon has no tab_group method. */
 export const GROUPS_RELOAD = "error NOT_SUPPORTED. hint: run tabhand reload-extension";
 export const GROUPS_NAMES_HINT = "color needs tab group permission: open the tabhand popup and click Grant tab groups";

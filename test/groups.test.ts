@@ -9,7 +9,7 @@ import { computeCaps } from "../src/extension/detect-browser.js";
 import { groupColumns, namesGranted, tabGroup, tabUngroup } from "../src/extension/groups.js";
 import type { GroupsApi } from "../src/extension/groups.js";
 import { wireGrant } from "../src/extension/popup/grant.js";
-import { GROUPS_NAMES_HINT, GROUPS_NOT_SUPPORTED, GROUPS_RELOAD, normalizeCaps } from "../src/shared/caps.js";
+import { GROUPS_DIA, GROUPS_NAMES_HINT, GROUPS_NOT_SUPPORTED, GROUPS_RELOAD, normalizeCaps } from "../src/shared/caps.js";
 import { methods } from "../src/shared/protocol.js";
 import { parseArgv } from "../src/server/argv.js";
 import type { Driver } from "../src/server/bridge.js";
@@ -81,7 +81,7 @@ describe("extension group methods", () => {
     const c = fakeChrome({ noGroupApi: true });
     await expect(tabGroup(c.api, { tabIds: [1] })).rejects.toThrow(GROUPS_NOT_SUPPORTED);
     await expect(tabUngroup(c.api, { tabIds: [1] })).rejects.toThrow(GROUPS_NOT_SUPPORTED);
-    expect(GROUPS_NOT_SUPPORTED).toBe("error NOT_SUPPORTED. hint: tab groups need Chrome, Brave, Dia or Firefox with tab group support");
+    expect(GROUPS_NOT_SUPPORTED).toBe("error NOT_SUPPORTED. hint: tab groups need Chrome, Brave or Firefox with tab group support");
   });
 
   it("list columns carry group titles only with the grant, from one query", async () => {
@@ -222,10 +222,11 @@ function fakeProfile(opts: { names?: boolean; old?: boolean } = {}) {
   return { tabs, groups, calls, request };
 }
 
-async function setup(profiles: Record<string, ReturnType<typeof fakeProfile>>, withStore = true) {
+async function setup(profiles: Record<string, ReturnType<typeof fakeProfile>>, withStore = true, browsers: Record<string, string> = {}) {
   const store: Store | undefined = withStore ? await openStore(":memory:") : undefined;
   const bridge: Driver = {
     profiles: () => Object.keys(profiles),
+    browserOf: (p) => browsers[p.toLowerCase()],
     request: async (method, params, _t, profile) => {
       const key = Object.keys(profiles).find((k) => k.toLowerCase() === (profile ?? Object.keys(profiles)[0]!).toLowerCase())!;
       if (!profile && method === "tabs_list") return Object.entries(profiles).flatMap(([k, p]) => p.tabs.map((t) => ({ ...t, profile: k })));
@@ -323,6 +324,48 @@ describe("open --group", () => {
     await verbs.run("open", { urls: ["https://a.test/"], group: "G" });
     await verbs.run("open", { urls: ["https://b.test/"], group: "G" });
     expect(work.tabs.map((t) => t.groupId)).toEqual([50, 51]);
+  });
+});
+
+describe("Dia cannot group", () => {
+  it("open --group refuses before any tab opens, and --ungroup and --close-group answer the same", async () => {
+    const dia = fakeProfile();
+    const { verbs } = await setup({ Work: dia }, true, { work: "dia" });
+    await expect(verbs.run("open", { urls: ["https://a.test/"], group: "G" })).rejects.toThrow(GROUPS_DIA);
+    expect(dia.calls.some((c) => c.method === "tab_open")).toBe(false);
+    expect(await verbs.run("tabs", { ungroup: ["work:1"] })).toContain(GROUPS_DIA);
+    expect(dia.calls.some((c) => c.method === "tab_ungroup")).toBe(false);
+    dia.tabs.push({ id: 5, url: "https://x.test/", title: "x", groupId: 9, groupTitle: "G" } as never);
+    await expect(verbs.run("tabs", { closeGroup: "G" })).rejects.toThrow(GROUPS_DIA);
+    expect(dia.calls.some((c) => c.method === "tab_close")).toBe(false);
+    expect(await verbs.run("tabs", { group: "G" })).toContain("work:5");
+  });
+
+  it("the Dia session error from an unidentified Dia becomes NOT_SUPPORTED and the opened tabs are still listed", async () => {
+    const p = fakeProfile();
+    const inner = p.request;
+    p.request = async (method, params) => {
+      if (method === "tab_group") throw new Error("Tab not found for session ID: TabSessionID(value: 11)");
+      return inner(method, params);
+    };
+    const { verbs } = await setup({ Work: p });
+    const out = await verbs.run("open", { urls: ["https://a.test/"], group: "G" });
+    expect(out).toContain("work:10");
+    expect(out).toContain(GROUPS_DIA);
+  });
+
+  it("doctor prints groups:n names:n for dia whatever the caps say, and chrome still groups", async () => {
+    const bridge: Driver = {
+      profiles: () => ["D", "C"],
+      browserOf: (p) => (p === "D" ? "dia" : "chrome"),
+      request: async () => ({ browser: "chrome", debugger: true, documentIds: true, groups: true, groupNames: true }),
+    };
+    const out = await createVerbs(bridge, { searchDeps: { fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch } }).run("admin", { action: "doctor" });
+    expect(out).toContain("d dia debugger:y documentIds:y groups:n names:n ok");
+    expect(out).toContain("c chrome debugger:y documentIds:y groups:y names:y ok");
+    const chrome = fakeProfile();
+    const { verbs } = await setup({ Work: chrome }, true, { work: "chrome" });
+    expect(await verbs.run("open", { urls: ["https://a.test/"], group: "G" })).toContain("group G (1 tabs)");
   });
 });
 

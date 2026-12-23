@@ -73,3 +73,9 @@ Fix: content and popup import only `shared/constants.ts`. Check the bundle size 
 Symptom: a cleanup step closed a tab the user had opened.
 Cause: the filter matched every `127.0.0.1` tab, not only the ones the run opened.
 Fix: record handles from `open` and close exactly those.
+
+## Dia rejects tab groups
+
+Symptom: `open --group` in Dia fails, or in older builds the tab opens and the group step reports `Tab not found for session ID: TabSessionID(value: <id>)`.
+Cause: Dia exposes `chrome.tabs.group` but rejects every extension call, for background and foreground tabs, with or without a window id, and after retries (checked 2026-12-23).
+Fix: none on our side. The daemon refuses Dia profiles for `open --group`, `tabs --ungroup` and `tabs --close-group` with `error NOT_SUPPORTED`, and maps the Dia error from an unidentified Dia to the same line. Use Chrome or Brave for groups.

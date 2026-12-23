@@ -36,7 +36,7 @@ Supported browsers are Dia, Chrome, Brave, Firefox and Safari. After one-time se
 
 | Browser | Driver | Read, fill, select native, check, click, wait, open, shot | press, trusted typing, upload fallback, watch | Setup |
 |---|---|---|---|---|
-| Dia, Chrome, Brave | extension (`dist/extension`) | yes | yes | `tabhand setup <name>` |
+| Dia, Chrome, Brave | extension (`dist/extension`); tab groups work in Chrome and Brave, not in Dia (API present, rejects extension calls, 2026-12-23) | yes | yes | `tabhand setup <name>` |
 | Firefox 128+ | extension (`dist/extension-firefox`), no debugger | yes, but `fill` reports `unverified` when a page discards the synthetic value | not supported (`not supported in firefox: needs the debugger API`) | `tabhand setup firefox` |
 | Safari | osascript (macOS), virtual profile `safari`, no extension (an extension profile labelled `safari` is renamed `safari-ext`) | read, fill, select native, check, click, wait, open, tabs; unsure writes say `unverified` | not supported, and no `shot` (`not supported in safari (osa driver)`) | `tabhand setup safari` |
 
@@ -146,7 +146,7 @@ None of this is needed for the default setup. Each part works alone.
 - Without any grant, groups work: the daemon remembers the group id of each name in its local db (table `tab_groups`) and reuses the group while it still exists. The browser shows the group without a title or color. A stored id can outlive a browser restart with another group behind it, so names are only certain with the grant below.
 - With the optional `tabGroups` permission the extension also sets the title and color in the browser, and finds a group by its title. Open the tabhand popup and click **Grant tab groups** once. The permission is optional, so installing or updating the extension never prompts. `--color` without the grant is accepted and prints `color needs tab group permission: open the tabhand popup and click Grant tab groups`.
 - `tabhand doctor` prints `groups:y|n names:y|n` per profile. After a daemon update run `tabhand reload-extension`: an older extension answers `error NOT_SUPPORTED. hint: run tabhand reload-extension`.
-- Browsers: Chrome, Brave and Dia through the Chromium tab group API. Firefox when its tab group API is present. The Firefox build does not declare the optional `tabGroups` permission, so Firefox groups stay unnamed in the browser. Safari has no tab groups: it answers `error NOT_SUPPORTED. hint: tab groups need Chrome, Brave, Dia or Firefox with tab group support`.
+- Browsers: Chrome and Brave through the Chromium tab group API. Dia is not supported (checked 2026-12-23): it exposes `chrome.tabs.group` but rejects every extension call with `Tab not found for session ID`, so `open --group`, `tabs --ungroup` and `tabs --close-group` answer `error NOT_SUPPORTED. hint: Dia rejects the extension tab group API; use Chrome or Brave for groups` before any tab opens, and `doctor` prints `groups:n names:n` for Dia. `tabs --group <name>` still filters. Firefox when its tab group API is present. The Firefox build does not declare the optional `tabGroups` permission, so Firefox groups stay unnamed in the browser. Safari has no tab groups: it answers `error NOT_SUPPORTED. hint: tab groups need Chrome, Brave or Firefox with tab group support`.
 
 ## Page access
 

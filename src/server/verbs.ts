@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { GROUP_COLORS, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_DEFAULT_MS, WAIT_MAX_MS } from "../shared/constants.js";
 import { BUILD_ID, VERSION } from "../shared/build-id.js";
-import { DEFAULT_CAPS, GROUPS_NAMES_HINT, GROUPS_NOT_SUPPORTED, GROUPS_RELOAD, SAFARI, normalizeCaps } from "../shared/caps.js";
+import { DEFAULT_CAPS, GROUPS_DIA, GROUPS_NAMES_HINT, GROUPS_NOT_SUPPORTED, GROUPS_RELOAD, SAFARI, normalizeCaps } from "../shared/caps.js";
 import type { Caps } from "../shared/caps.js";
 import type { Method } from "../shared/protocol.js";
 import type { Driver } from "./bridge.js";
@@ -307,11 +307,18 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     return `${t.profile}:${t.id}${g ? ` [${clip(g, 40)}]` : ""}  ${clip(t.title ?? "", 60)}  ${clip(t.url ?? "", 80)}`;
   };
 
-  /** Runs a tab group method; an extension that predates it answers `unknown method`, which becomes a reload hint. */
+  /** Dia is refused before any tab opens or closes, by the peer-process identity only. */
+  async function refuseDia(profile: string): Promise<void> {
+    if ((await browserOfProfile(profile)) === "dia") throw new Error(GROUPS_DIA);
+  }
+
+  /** Runs a tab group method; an extension that predates it answers `unknown method`, which becomes a reload hint. Dia's own rejection, even from an unidentified Dia, becomes NOT_SUPPORTED. */
   async function groupRequest(profile: string, method: "tab_group" | "tab_ungroup", params: object): Promise<unknown> {
+    await refuseDia(profile);
     try {
       return await bridge.request(method, params, 30_000, profile);
     } catch (e) {
+      if (/Tab not found for session ID/i.test(msg(e))) throw new Error(GROUPS_DIA);
       throw /unknown method/i.test(msg(e)) ? new Error(GROUPS_RELOAD) : e;
     }
   }
@@ -337,6 +344,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     const profiles = [...new Set(hits.map((t) => t.profile))];
     if (profiles.length > 1) throw new UsageError(`group ${name} exists in several profiles (${profiles.join(", ")}); pass profile`);
     if (!hits.length) return [`no tabs in group ${name}`];
+    await refuseDia(profiles[0]!);
     const out: string[] = [];
     for (const h of hits) {
       const t = mk(h.profile, h.id);
@@ -459,6 +467,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       const names = [...new Set(targets.map((t) => (t ? labelOf(t) : lower(bridge.profiles()[0] ?? ""))))];
       if (names.length > 1) throw new UsageError(`open --group needs every url in one profile, but the urls go to ${names.join(", ")}; pass profile`);
       if (names[0] === SAFARI) throw new Error(GROUPS_NOT_SUPPORTED);
+      await refuseDia(targets[0] ?? bridge.profiles()[0] ?? "");
     }
     if (a.in) {
       const t = await resolveHandle(a.in);
@@ -729,7 +738,8 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       try {
         const c = await readCaps(p);
         kind = await browserOfProfile(p);
-        line = `${lower(p)} ${kind ?? `${c.browser}?`} debugger:${yn(c.debugger)} documentIds:${yn(c.documentIds)} groups:${yn(c.groups)} names:${yn(c.groupNames)} ${c.problem ?? "ok"}`;
+        const dia = kind === "dia";
+        line = `${lower(p)} ${kind ?? `${c.browser}?`} debugger:${yn(c.debugger)} documentIds:${yn(c.documentIds)} groups:${yn(c.groups && !dia)} names:${yn(c.groupNames && !dia)} ${c.problem ?? "ok"}`;
       } catch (e) {
         kind = await browserOfProfile(p);
         line = `${lower(p)} ${kind ?? "?"} debugger:? documentIds:? groups:? names:? ${clip(msg(e), 200)}`;

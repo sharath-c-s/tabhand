@@ -1,7 +1,7 @@
 /** CLI argument parsing; kept apart from cli.ts so tests can import it without running the CLI. */
 export const USAGE = `usage: tabhand <command>
-  tabs [filter] [--close h...] [--profile p]
-  open <url...> [--in h] [--profile p] [--read outline|form|text]
+  tabs [filter] [--group name] [--close h...] [--ungroup h...] [--close-group name] [--profile p]
+  open <url...> [--in h] [--profile p] [--read outline|form|text] [--group name [--color c]]
   read <h|url> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
   act <h> <step>... [--timeout ms]
   shot <h>
@@ -34,7 +34,8 @@ const exactly = (n: number, name: string, p: string[]) => {
 const SPECS: Record<string, CommandSpec> = {
   tabs: {
     verb: "tabs",
-    flags: { close: "list", profile: "str" },
+    flags: { close: "list", ungroup: "list", group: "str", "close-group": "str", profile: "str" },
+    rename: { "close-group": "closeGroup" },
     pos: (p) => {
       if (p.length > 1) throw new Error("tabs takes at most one filter");
       return p[0] === undefined ? {} : { filter: p[0] };
@@ -42,7 +43,7 @@ const SPECS: Record<string, CommandSpec> = {
   },
   open: {
     verb: "open",
-    flags: { in: "str", profile: "str", read: "str" },
+    flags: { in: "str", profile: "str", read: "str", group: "str", color: "str" },
     pos: (p) => {
       if (p.length < 1) throw new Error("open needs at least one url");
       return { urls: p };

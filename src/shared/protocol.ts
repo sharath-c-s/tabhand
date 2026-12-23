@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LABEL_MAX, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_MAX_MS } from "./constants.js";
+import { GROUP_COLORS, LABEL_MAX, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_MAX_MS } from "./constants.js";
 
 export const hello = z.object({
   type: z.literal("hello"),
@@ -47,6 +47,13 @@ const observeParams = z.object({
   reload: z.boolean().optional().describe("Reload the tab first so page-load errors are captured (default false)."),
   all: z.boolean().optional().describe("Keep every console line and request, not only errors, warnings and failed or 4xx/5xx requests (default false)."),
 });
+const tabGroupParams = z.object({
+  tabIds: z.array(z.number().int()).min(1).max(500),
+  groupId: z.number().int().nonnegative().optional(),
+  title: z.string().max(200).optional(),
+  color: z.enum(GROUP_COLORS).optional(),
+});
+const tabUngroupParams = z.object({ tabIds: z.array(z.number().int()).min(1).max(500) });
 const uploadParams = z.object({
   tabId: z.number().int(),
   ref,
@@ -62,6 +69,8 @@ export const methods = {
   tabs_list: { params: tabsListParams },
   tab_open: { params: tabOpenParams },
   tab_close: { params: tabIdParams },
+  tab_group: { params: tabGroupParams },
+  tab_ungroup: { params: tabUngroupParams },
   navigate: { params: navigateParams },
   snapshot: { params: snapshotParams },
   form_fields: { params: tabIdParams },

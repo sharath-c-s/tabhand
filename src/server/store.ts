@@ -1,4 +1,4 @@
-/** Local SQLite store (daemon only): URL routes, the default profile and a capped verb history. The CLI never imports this, so dist/cli.js stays free of node:sqlite. */
+/** Local SQLite store (daemon only): URL routes, the default profile, remembered tab group ids and a capped verb history. The CLI never imports this, so dist/cli.js stays free of node:sqlite. */
 import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -45,6 +45,12 @@ export interface Store {
   getSetting(key: string): string | undefined;
   /** Undefined deletes the row. */
   setSetting(key: string, value: string | undefined): void;
+  /** Browser group id remembered for a named group of a profile. Ids live only as long as the browser session, so callers must check the group still exists. */
+  getGroup(profile: string, name: string): number | undefined;
+  setGroup(profile: string, name: string, groupId: number): void;
+  removeGroup(profile: string, name: string): void;
+  /** Name remembered for a browser group id of a profile. */
+  groupName(profile: string, groupId: number): string | undefined;
   addHistory(row: HistoryInput): void;
   history(opts?: { limit?: number; find?: string }): HistoryRow[];
   counts(): { routes: number; history: number };
@@ -131,6 +137,12 @@ export async function openStore(path: string, load: typeof loadSqlite = loadSqli
       PRAGMA user_version = 1;
     `);
   }
+  if (version < 2) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS tab_groups (profile TEXT NOT NULL, name TEXT NOT NULL, group_id INTEGER NOT NULL, created TEXT NOT NULL, PRIMARY KEY (profile, name));
+      PRAGMA user_version = 2;
+    `);
+  }
   const listRoutes = (): Route[] => db.prepare("SELECT pattern, profile, created FROM routes ORDER BY pattern").all() as unknown as Route[];
   return {
     path,
@@ -151,6 +163,14 @@ export async function openStore(path: string, load: typeof loadSqlite = loadSqli
       if (value === undefined) db.prepare("DELETE FROM settings WHERE key = ?").run(key);
       else db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
     },
+    getGroup: (profile, name) => (db.prepare("SELECT group_id FROM tab_groups WHERE profile = ? AND name = ?").get(profile.toLowerCase(), name) as { group_id: number } | undefined)?.group_id,
+    setGroup(profile, name, groupId) {
+      db.prepare("INSERT INTO tab_groups (profile, name, group_id, created) VALUES (?, ?, ?, ?) ON CONFLICT(profile, name) DO UPDATE SET group_id = excluded.group_id").run(profile.toLowerCase(), name, groupId, new Date().toISOString());
+    },
+    removeGroup(profile, name) {
+      db.prepare("DELETE FROM tab_groups WHERE profile = ? AND name = ?").run(profile.toLowerCase(), name);
+    },
+    groupName: (profile, groupId) => (db.prepare("SELECT name FROM tab_groups WHERE profile = ? AND group_id = ? ORDER BY created DESC").get(profile.toLowerCase(), groupId) as { name: string } | undefined)?.name,
     addHistory(r) {
       db.exec("BEGIN");
       try {

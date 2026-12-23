@@ -6,10 +6,14 @@ export interface Caps {
   debugger: boolean;
   /** False when executeScript lacks documentId, so stale refs are caught by comparing the frame url. */
   documentIds: boolean;
+  /** False when chrome.tabs.group is missing: no tab groups. */
+  groups: boolean;
+  /** True when the optional tabGroups permission is granted, so groups can be named and colored. */
+  groupNames: boolean;
 }
 
 /** What an old extension (no `caps` method) is assumed to be. */
-export const DEFAULT_CAPS: Caps = { browser: "chromium", debugger: true, documentIds: true };
+export const DEFAULT_CAPS: Caps = { browser: "chromium", debugger: true, documentIds: true, groups: false, groupNames: false };
 
 /** Tolerant parse of a `caps` reply; anything unusable counts as the default. */
 export function normalizeCaps(raw: unknown): Caps {
@@ -18,10 +22,18 @@ export function normalizeCaps(raw: unknown): Caps {
     browser: typeof r["browser"] === "string" && r["browser"] ? r["browser"] : DEFAULT_CAPS.browser,
     debugger: typeof r["debugger"] === "boolean" ? r["debugger"] : DEFAULT_CAPS.debugger,
     documentIds: typeof r["documentIds"] === "boolean" ? r["documentIds"] : DEFAULT_CAPS.documentIds,
+    groups: typeof r["groups"] === "boolean" ? r["groups"] : DEFAULT_CAPS.groups,
+    groupNames: typeof r["groupNames"] === "boolean" ? r["groupNames"] : DEFAULT_CAPS.groupNames,
   };
 }
 
 export const noDebugger = (browser: string): string => `not supported in ${browser}: needs the debugger API`;
+
+/** What a profile answers when its browser cannot group tabs; the same line from the extension, the osa driver and the daemon. */
+export const GROUPS_NOT_SUPPORTED = "error NOT_SUPPORTED. hint: tab groups need Chrome, Brave, Dia or Firefox with tab group support";
+/** An extension older than the daemon has no tab_group method. */
+export const GROUPS_RELOAD = "error NOT_SUPPORTED. hint: run tabhand reload-extension";
+export const GROUPS_NAMES_HINT = "color needs tab group permission: open the tabhand popup and click Grant tab groups";
 
 /** Reserved profile label of the Safari osa driver. */
 export const SAFARI = "safari";

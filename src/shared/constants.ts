@@ -16,6 +16,10 @@ export const NO_PAGE_ACCESS =
   "tabhand has no page access: open the tabhand popup and click Grant page access";
 export const NO_CONTROLS_HINT = "no form controls found; the page may still be loading";
 
+/** Colors chrome.tabGroups accepts. */
+export const GROUP_COLORS = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"] as const;
+export type GroupColor = (typeof GROUP_COLORS)[number];
+
 export const DEFAULT_PORT = 18765;
 export const DEFAULT_MCP_PORT = 18766;
 export const AUTH_CLOSE_CODE = 4401;

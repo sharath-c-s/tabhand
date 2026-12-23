@@ -1,5 +1,6 @@
 import { base32Decode } from "../../shared/base32.js";
 import { DEFAULT_PORT, LABEL_MAX, parsePort } from "../../shared/constants.js";
+import { wireGrant } from "./grant.js";
 
 const secretEl = document.getElementById("secret") as HTMLInputElement;
 const labelEl = document.getElementById("label") as HTMLInputElement;
@@ -20,21 +21,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "session" && changes["status"]) showStatus(changes["status"].newValue);
 });
 
-const grantStateEl = document.getElementById("grant-state") as HTMLDivElement;
-
-async function showGrant(): Promise<void> {
-  const pages = await chrome.permissions.contains({ origins: ["<all_urls>"] });
-  grantStateEl.textContent = `page access: ${pages ? "granted" : "not granted"}`;
-}
-await showGrant();
-
-document.getElementById("grant")!.addEventListener("click", () => {
-  // request() needs the click's user gesture, so it must run before any await
-  chrome.permissions
-    .request({ origins: ["<all_urls>"] })
-    .then(showGrant, (e: unknown) => {
-      grantStateEl.textContent = e instanceof Error ? e.message : String(e);
-    });
+await wireGrant(chrome.permissions, {
+  label: "page access",
+  request: { origins: ["<all_urls>"] },
+  button: document.getElementById("grant")!,
+  state: document.getElementById("grant-state") as HTMLDivElement,
+});
+await wireGrant(chrome.permissions, {
+  label: "tab groups",
+  request: { permissions: ["tabGroups"] },
+  button: document.getElementById("grant-groups")!,
+  state: document.getElementById("grant-groups-state") as HTMLDivElement,
 });
 
 document.getElementById("save")!.addEventListener("click", async () => {

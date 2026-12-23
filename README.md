@@ -17,8 +17,8 @@ Terms:
 - doctor `documentIds`: `y` when the browser tells apart documents in one frame, which lets stale refs be detected exactly; `n` pins a frame by its url instead.
 
 ```
-tabhand tabs [filter] [--close h...] [--profile p]
-tabhand open <url...> [--in h] [--profile p] [--read outline|form|text]
+tabhand tabs [filter] [--group name] [--close h...] [--ungroup h...] [--close-group name] [--profile p]
+tabhand open <url...> [--in h] [--profile p] [--read outline|form|text] [--group name [--color c]]
 tabhand read <h|url> [--mode outline|form|text] [--find s] [--max n] [--from n] [--diff]
 tabhand act <h> <step>... [--timeout ms]
 tabhand shot <h>
@@ -78,7 +78,7 @@ tabhand history --limit 20 --find example.com
 
 A pattern is a host (`example.com`), a wildcard host (`*.example.com`, subdomains only) or a host and path prefix (`example.com/team/`). `open <url>` without `--profile` or `--in` picks the most specific route: longest host match, then longest path prefix. The routed profile must be connected, or `open` fails with `route <pattern> points to <profile>, which is not connected`. Without a route the order is the default profile, then the default browser rule, then the error that lists profiles.
 
-History holds one row per `tabs`, `open`, `read`, `act`, `shot`, `search`, `watch` and `close` call: time, verb, profile, tab id, URL without query string or fragment, result and a short error. It never stores page text, form values or `act` step values. It keeps the newest 10000 rows. `tabhand doctor` prints the db path, row counts and the default profile. `route`, `history` and `config` are CLI only, not MCP tools.
+History holds one row per `tabs`, `open`, `read`, `act`, `shot`, `search`, `watch`, `close` and `group` call (grouped opens and group closes): time, verb, profile, tab id, URL without query string or fragment, result and a short error. It never stores page text, form values or `act` step values. It keeps the newest 10000 rows. `tabhand doctor` prints the db path, row counts and the default profile. `route`, `history` and `config` are CLI only, not MCP tools.
 
 ## Reading the web
 
@@ -135,6 +135,18 @@ None of this is needed for the default setup. Each part works alone.
 | `search.searxng_url` | an http(s) url | unset |
 | `search.brave_key` | the Brave API key (secret) | unset |
 | `search.tab_engine` | `google`, `duckduckgo` (page used by `search --tab`) | `google` |
+
+## Tab groups
+
+`open <url...> --group <name> [--color grey|blue|red|yellow|green|pink|purple|cyan|orange] [--profile p]` opens the tabs in the background and adds them to the group `<name>` of that profile. An existing group with that name is reused, else a new one is made. The output adds one line, `group <name> (<n> tabs)`, with ` named in browser` when the browser shows the name. In the MCP `open` tool the fields are `group` and `color`.
+
+- `tabs` shows `[<group name>]` after the handle of a grouped tab. `tabs --group <name>` lists only that group.
+- `tabs --ungroup <h...>` takes tabs out of their group. `tabs --close-group <name> [--profile p]` closes every tab of that group and nothing else. The MCP `tabs` fields are `group`, `ungroup` and `closeGroup`.
+- `open` first picks the profile (route, default profile, default browser) and then groups in that profile. One `--group` call needs every url in one profile: if the urls route to different profiles it fails with a usage error before it opens a tab. `--group` cannot be combined with `--in`.
+- Without any grant, groups work: the daemon remembers the group id of each name in its local db (table `tab_groups`) and reuses the group while it still exists. The browser shows the group without a title or color. A stored id can outlive a browser restart with another group behind it, so names are only certain with the grant below.
+- With the optional `tabGroups` permission the extension also sets the title and color in the browser, and finds a group by its title. Open the tabhand popup and click **Grant tab groups** once. The permission is optional, so installing or updating the extension never prompts. `--color` without the grant is accepted and prints `color needs tab group permission: open the tabhand popup and click Grant tab groups`.
+- `tabhand doctor` prints `groups:y|n names:y|n` per profile. After a daemon update run `tabhand reload-extension`: an older extension answers `error NOT_SUPPORTED. hint: run tabhand reload-extension`.
+- Browsers: Chrome, Brave and Dia through the Chromium tab group API. Firefox when its tab group API is present. The Firefox build does not declare the optional `tabGroups` permission, so Firefox groups stay unnamed in the browser. Safari has no tab groups: it answers `error NOT_SUPPORTED. hint: tab groups need Chrome, Brave, Dia or Firefox with tab group support`.
 
 ## Page access
 

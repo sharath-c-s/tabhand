@@ -482,8 +482,8 @@ describe("default browser and doctor", () => {
     const { verbs } = setup(["Chr", "Dia1"], "dia");
     const out = await verbs.run("admin", { action: "doctor" });
     expect(out).toContain("default browser: dia");
-    expect(out).toMatch(/^dia1 dia debugger:y documentIds:y ok default$/m);
-    expect(out).toMatch(/^chr chrome debugger:y documentIds:y ok$/m);
+    expect(out).toMatch(/^dia1 dia debugger:y documentIds:y groups:n names:n ok default$/m);
+    expect(out).toMatch(/^chr chrome debugger:y documentIds:y groups:n names:n ok$/m);
   });
 
   it("a request that arrives before the peer lookup resolves picks the Dia profile once it does", async () => {
@@ -524,6 +524,6 @@ describe("default browser and doctor", () => {
     const bridge = { profiles: () => ["X"], request: async () => caps("firefox") } as unknown as Bridge;
     const out = await createVerbs(bridge, { defaultBrowser: async () => undefined }).run("admin", { action: "doctor" });
     expect(out).toContain("default browser: unknown");
-    expect(out).toMatch(/^x firefox\? debugger:y documentIds:y ok$/m);
+    expect(out).toMatch(/^x firefox\? debugger:y documentIds:y groups:n names:n ok$/m);
   });
 });

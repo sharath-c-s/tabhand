@@ -4,6 +4,7 @@
   "version": "0.0.1",
   "description": "Lets coding agents drive browser tabs through a local tabhand server.",
   "permissions": ["storage", "tabs", "alarms", "scripting", "debugger"],
+  "optional_permissions": ["tabGroups"],
   "optional_host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_popup": "popup.html" }

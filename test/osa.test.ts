@@ -154,7 +154,7 @@ describe("Safari driver", () => {
 
   it("caps says no debugger and no documentIds, with a problem when JavaScript is off", async () => {
     const good = fakeExec((c) => (c.input!.includes("repeat with w") ? `1001${US}T${US}https://a.test/${US}true${RS}` : "1"));
-    expect(await safari(good).request("caps", {})).toEqual({ browser: "safari", debugger: false, documentIds: false });
+    expect(await safari(good).request("caps", {})).toEqual({ browser: "safari", debugger: false, documentIds: false, groups: false, groupNames: false });
     const bad = fakeExec((c) => (c.input!.includes("repeat with w") ? `1001${US}T${US}https://a.test/${US}true${RS}` : new Error("Allow JavaScript from Apple Events")));
     expect(await safari(bad).request("caps", {})).toMatchObject({ problem: SAFARI_JS_OFF });
   });

@@ -41,3 +41,9 @@ Rejected: CDP port (blocked on default profiles). WebDriver (heavy, needs a sepa
 Decision: Arc support is removed (spaces code, `--space`, `--spaces`, `--browser`, the `arc` setup target). The supported set is Dia, Chrome, Brave, Firefox and Safari. The daemon names the browser behind each extension connection from the process that owns the peer TCP port, and reads the macOS default browser to pick a profile for `open` when none is given.
 Why: Chrome covers the Chromium case. Dia and Chrome share Chromium brands, so only the process tells them apart.
 Rejected: keeping Arc as an unlisted target (dead code). Asking the extension to guess from the userAgent (Dia looks like Chrome).
+
+## Tab groups, optional tabGroups permission (2026-12-23)
+
+Decision: grouping uses `chrome.tabs.group` and `tabs.ungroup`, which need no permission. Naming and coloring use `chrome.tabGroups`, declared only in `optional_permissions` and granted in the popup. The daemon keeps group names in the store table `tab_groups`, so groups work before the grant.
+Why: a new required permission can disable the extension or prompt on update, and the owner must not have to act in the browser for the core feature. The permissions list, the optional host permission and the key are unchanged.
+Rejected: a required `tabGroups` permission. Sniffing the browser from the userAgent (every call is feature-detected). Declaring `tabGroups` in the Firefox manifest (support as an optional permission there is unverified).

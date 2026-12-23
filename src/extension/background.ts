@@ -9,6 +9,8 @@ import { computeCaps } from "./detect-browser.js";
 import type { Field, OutlineNode } from "./content/dom.js";
 import { waitForOpenedTab as waitForOpenedTabIn, waitComplete as waitCompleteIn } from "./tab-load.js";
 import { observeTab } from "./observe.js";
+import { groupColumns, namesGranted, tabGroup, tabUngroup } from "./groups.js";
+import type { GroupsApi } from "./groups.js";
 import { BUILD_ID } from "../shared/build-id.js";
 import { noDebugger } from "../shared/caps.js";
 import { DEFAULT_READ_CHARS, NO_PAGE_ACCESS, OBSERVE_DEFAULT_MS, WAIT_DEFAULT_MS } from "../shared/constants.js";
@@ -25,6 +27,8 @@ chrome.tabs.onRemoved.addListener((tabId) => documentsByTab.delete(tabId));
 /** Set from the first executeScript results: true when they carry a documentId. Until then caps assumes it from the browser. */
 let documentIdsSeen: boolean | undefined;
 const caps = () => computeCaps(navigator as never, chrome as never, documentIdsSeen);
+/** Read live: `chrome.tabGroups` appears only once the optional permission is granted. */
+const groupsApi = (): GroupsApi => chrome as unknown as GroupsApi;
 const noteDocumentIds = (res: { documentId?: string }[]): void => {
   if (res.length) documentIdsSeen = res.some((r) => r.documentId);
 };
@@ -197,7 +201,9 @@ async function handle(method: string, params: unknown): Promise<unknown> {
     case "tabs_list": {
       methods.tabs_list.params.parse(params);
       // TODO(P3): restrict to shared tabs
-      return (await chrome.tabs.query({})).map(toTabInfo);
+      const tabs = await chrome.tabs.query({});
+      const cols = await groupColumns(groupsApi(), tabs);
+      return tabs.map((t, i) => ({ ...toTabInfo(t), ...cols[i] }));
     }
     case "tab_open": {
       const p = methods.tab_open.params.parse(params);
@@ -210,6 +216,10 @@ async function handle(method: string, params: unknown): Promise<unknown> {
       await chrome.tabs.remove(p.tabId);
       return { tabId: p.tabId, closed: true };
     }
+    case "tab_group":
+      return tabGroup(groupsApi(), methods.tab_group.params.parse(params));
+    case "tab_ungroup":
+      return tabUngroup(groupsApi(), methods.tab_ungroup.params.parse(params));
     case "navigate": {
       const p = methods.navigate.params.parse(params);
       assertHttpUrl(p.url);
@@ -301,7 +311,7 @@ async function handle(method: string, params: unknown): Promise<unknown> {
     }
     case "caps": {
       methods.caps.params.parse(params);
-      return caps();
+      return { ...caps(), groupNames: await namesGranted(groupsApi()) };
     }
     case "extension_reload": {
       methods.extension_reload.params.parse(params);

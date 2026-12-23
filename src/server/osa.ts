@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { emptyHint, mergeFields, mergeText, renderOutline } from "../extension/frames.js";
 import type { Field, OutlineNode } from "../extension/content/dom.js";
-import { SAFARI } from "../shared/caps.js";
+import { GROUPS_NOT_SUPPORTED, SAFARI } from "../shared/caps.js";
 import type { Caps } from "../shared/caps.js";
 import { DEFAULT_READ_CHARS, WAIT_DEFAULT_MS } from "../shared/constants.js";
 import { methods } from "../shared/protocol.js";
@@ -284,7 +284,7 @@ export function createSafari(opts: SafariOptions = {}): SafariDriver {
         return tabsList();
       case "caps": {
         const p = await automationProblem();
-        return { browser: SAFARI, debugger: false, documentIds: false, ...(p ? { problem: p } : {}) } satisfies Caps & { problem?: string };
+        return { browser: SAFARI, debugger: false, documentIds: false, groups: false, groupNames: false, ...(p ? { problem: p } : {}) } satisfies Caps & { problem?: string };
       }
       case "tab_open": {
         const p = methods.tab_open.params.parse(params);
@@ -350,6 +350,9 @@ export function createSafari(opts: SafariOptions = {}): SafariDriver {
           await sleep(WAIT_POLL_MS);
         }
       }
+      case "tab_group":
+      case "tab_ungroup":
+        throw new Error(GROUPS_NOT_SUPPORTED);
       case "press":
       case "upload":
       case "screenshot":

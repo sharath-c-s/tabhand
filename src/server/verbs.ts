@@ -3,9 +3,9 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_DEFAULT_MS, WAIT_MAX_MS } from "../shared/constants.js";
+import { GROUP_COLORS, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_DEFAULT_MS, WAIT_MAX_MS } from "../shared/constants.js";
 import { BUILD_ID, VERSION } from "../shared/build-id.js";
-import { DEFAULT_CAPS, normalizeCaps } from "../shared/caps.js";
+import { DEFAULT_CAPS, GROUPS_NAMES_HINT, GROUPS_NOT_SUPPORTED, GROUPS_RELOAD, SAFARI, normalizeCaps } from "../shared/caps.js";
 import type { Caps } from "../shared/caps.js";
 import type { Method } from "../shared/protocol.js";
 import type { Driver } from "./bridge.js";
@@ -57,22 +57,28 @@ export function wrapUntrusted(tabId: number | "*" | "web" | "search", url: strin
 
 const mode = z.enum(["outline", "form", "text"]);
 const profile = z.string().optional();
+const groupColor = z.string().optional();
 
 /** One zod shape per verb: the MCP tool inputs and the /rpc args are the same fields. */
 export const verbShapes = {
   tabs: {
-    filter: z.string().optional().describe("substring of title or url"),
+    filter: z.string().optional().describe("title or url substring"),
     close: z.array(z.string()).optional().describe("handles to close"),
+    group: z.string().optional(),
+    ungroup: z.array(z.string()).optional(),
+    closeGroup: z.string().optional(),
     profile,
   },
   open: {
     urls: z.array(z.string()).min(1),
-    in: z.string().optional().describe("handle to navigate instead of opening a tab"),
+    in: z.string().optional().describe("tab to navigate instead"),
     profile,
     read: mode.optional(),
+    group: z.string().optional(),
+    color: groupColor,
   },
   read: {
-    handle: z.string().describe("profile:tabId, for example work:412, or an http(s) url to read over plain HTTP"),
+    handle: z.string().describe("profile:tabId (work:412) or an http(s) url"),
     mode: mode.optional(),
     find: z.string().optional(),
     max: z.number().int().positive().max(MAX_MAX).optional(),
@@ -88,7 +94,7 @@ export const verbShapes = {
   search: {
     query: z.string().min(1).max(500),
     limit: z.number().int().min(1).max(10).optional().describe("results, default 5"),
-    tab: z.boolean().optional().describe("search in a real browser tab"),
+    tab: z.boolean().optional().describe("use a browser tab"),
     profile,
   },
   admin: {
@@ -134,6 +140,10 @@ interface TabRow {
   title: string;
   url: string;
   active: boolean;
+  /** -1 or absent when ungrouped; the title and color come only with the optional tabGroups permission. */
+  groupId?: number;
+  groupTitle?: string;
+  groupColor?: string;
 }
 
 interface Page {
@@ -287,9 +297,68 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     );
   }
 
-  const row = (t: TabRow) => `${t.profile}:${t.id}  ${clip(t.title ?? "", 60)}  ${clip(t.url ?? "", 80)}`;
+  /** Group of a row: the browser's title, else the name the store remembers, else its id. Undefined when ungrouped. */
+  const groupOf = (t: TabRow): string | undefined => {
+    if (typeof t.groupId !== "number" || t.groupId < 0) return undefined;
+    return t.groupTitle || store?.groupName(t.profile, t.groupId) || `group ${t.groupId}`;
+  };
+  const row = (t: TabRow) => {
+    const g = groupOf(t);
+    return `${t.profile}:${t.id}${g ? ` [${clip(g, 40)}]` : ""}  ${clip(t.title ?? "", 60)}  ${clip(t.url ?? "", 80)}`;
+  };
+
+  /** Runs a tab group method; an extension that predates it answers `unknown method`, which becomes a reload hint. */
+  async function groupRequest(profile: string, method: "tab_group" | "tab_ungroup", params: object): Promise<unknown> {
+    try {
+      return await bridge.request(method, params, 30_000, profile);
+    } catch (e) {
+      throw /unknown method/i.test(msg(e)) ? new Error(GROUPS_RELOAD) : e;
+    }
+  }
+
+  async function ungroupTabs(handles: string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const h of handles) {
+      try {
+        const t = await resolveHandle(h);
+        await runQueued(t.handle, () => groupRequest(t.profile, "tab_ungroup", { tabIds: [t.id] }));
+        out.push(`ungrouped ${t.handle}`);
+      } catch (e) {
+        out.push(`error ${h}: ${msg(e)}`);
+      }
+    }
+    return out;
+  }
+
+  /** Closes only the tabs whose group is `name`. Several profiles holding that name need `profile`, so one call never closes tabs in two browsers. */
+  async function closeGroupTabs(name: string, profile?: string): Promise<string[]> {
+    const { tabs: all } = await listTabs(profile);
+    const hits = all.filter((t) => groupOf(t) === name);
+    const profiles = [...new Set(hits.map((t) => t.profile))];
+    if (profiles.length > 1) throw new UsageError(`group ${name} exists in several profiles (${profiles.join(", ")}); pass profile`);
+    if (!hits.length) return [`no tabs in group ${name}`];
+    const out: string[] = [];
+    for (const h of hits) {
+      const t = mk(h.profile, h.id);
+      noteHistory({ profile: t.profile, tabId: t.id, url: h.url });
+      try {
+        await runQueued(t.handle, () => call(t, "tab_close", {}));
+        out.push(`closed ${t.handle}`);
+        record("close", { profile: t.profile, tabId: t.id, url: h.url }, true);
+      } catch (e) {
+        out.push(`error ${t.handle}: ${msg(e)}`);
+        record("close", { profile: t.profile, tabId: t.id, url: h.url, error: clip(msg(e), 200) }, false);
+      }
+    }
+    store?.removeGroup(profiles[0]!, name);
+    record("group", { profile: profiles[0], url: `close ${name}` }, true);
+    return out;
+  }
 
   async function tabs(a: Args<"tabs">): Promise<string> {
+    if ([a.close?.length, a.ungroup?.length, a.closeGroup].filter(Boolean).length > 1) throw new UsageError("tabs takes one of close, ungroup and closeGroup");
+    if (a.ungroup?.length) return (await ungroupTabs(a.ungroup)).join("\n");
+    if (a.closeGroup) return (await closeGroupTabs(a.closeGroup, a.profile)).join("\n");
     const out: string[] = [];
     for (const h of a.close ?? []) {
       noteHistory({ profile: undefined, tabId: undefined, url: undefined });
@@ -306,7 +375,9 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     if (a.close?.length) return out.join("\n");
     const { tabs: all, errors } = await listTabs(a.profile);
     const f = a.filter ? lower(a.filter) : "";
-    const lines = all.filter((t) => !f || lower(t.title ?? "").includes(f) || lower(t.url ?? "").includes(f)).map((t) => row(t) + (t.active ? " *" : ""));
+    const lines = all
+      .filter((t) => (!f || lower(t.title ?? "").includes(f) || lower(t.url ?? "").includes(f)) && (a.group === undefined || groupOf(t) === a.group))
+      .map((t) => row(t) + (t.active ? " *" : ""));
     const parts = [lines.length ? wrapUntrusted("*", "", lines.join("\n")) : "no tabs"];
     for (const e of errors) parts.push(`error ${lower(e.profile)}: ${e.error}`);
     return parts.join("\n");
@@ -353,16 +424,49 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     return pickDefaultProfile();
   }
 
-  async function open(a: Args<"open">): Promise<string> {
+  /** Puts freshly opened tabs into the named group of their profile. Order: the stored id, then a browser group with that title (only visible when names are granted), else a new group. */
+  async function groupOpened(profile: string, name: string, color: string | undefined, ids: number[]): Promise<string> {
+    const { tabs: rows } = await listTabs(profile);
+    const inGroup = (id: number) => rows.filter((r) => r.groupId === id && !ids.includes(r.id));
+    let groupId: number | undefined;
+    const stored = store?.getGroup(profile, name);
+    if (stored !== undefined) {
+      const live = inGroup(stored);
+      // an id can be reused after a browser restart: a visible title that differs proves the mapping is stale
+      if (live.length && live.every((r) => !r.groupTitle || r.groupTitle === name)) groupId = stored;
+      else store?.removeGroup(profile, name);
+    }
+    groupId ??= rows.find((r) => typeof r.groupId === "number" && r.groupId >= 0 && r.groupTitle === name && !ids.includes(r.id))?.groupId;
+    const r = (await groupRequest(profile, "tab_group", { tabIds: ids, ...(groupId !== undefined ? { groupId } : {}), title: name, ...(color ? { color } : {}) })) as { groupId: number; named: boolean };
+    store?.setGroup(profile, name, r.groupId);
+    const lines = [`group ${name} (${ids.length + (groupId === undefined ? 0 : inGroup(groupId).length)} tabs)${r.named ? " named in browser" : ""}`];
+    if (color && !r.named) lines.push(GROUPS_NAMES_HINT);
+    record("group", { profile, tabId: ids[0], url: `open ${name}` }, true);
+    return lines.join("\n");
+  }
+
+  async function open(a: Args<"open">): Promise<string | Outcome> {
     if (a.in && a.urls.length !== 1) throw new UsageError("open --in takes exactly one url");
+    if (a.color && !a.group) throw new UsageError("open --color needs --group");
+    if (a.color && !(GROUP_COLORS as readonly string[]).includes(a.color)) throw new UsageError(`open --color must be one of ${GROUP_COLORS.join(", ")}`);
+    if (a.group && a.in) throw new UsageError("open --group cannot be used with --in");
     const opened: { tab: TabRef; info: TabRow }[] = [];
+    let targets: (string | undefined)[] | undefined;
+    if (a.group) {
+      // one group lives in one profile: resolve every url first so a mixed call fails before any tab opens
+      targets = [];
+      for (const url of a.urls) targets.push(a.profile ?? (await profileFor(url)));
+      const names = [...new Set(targets.map((t) => (t ? labelOf(t) : lower(bridge.profiles()[0] ?? ""))))];
+      if (names.length > 1) throw new UsageError(`open --group needs every url in one profile, but the urls go to ${names.join(", ")}; pass profile`);
+      if (names[0] === SAFARI) throw new Error(GROUPS_NOT_SUPPORTED);
+    }
     if (a.in) {
       const t = await resolveHandle(a.in);
       const info = (await runQueued(t.handle, () => call(t, "navigate", { url: a.urls[0]! }, 60_000))) as TabRow;
       opened.push({ tab: t, info });
     } else {
-      for (const url of a.urls) {
-        const target = a.profile ?? (await profileFor(url));
+      for (const [i, url] of a.urls.entries()) {
+        const target = targets ? targets[i] : (a.profile ?? (await profileFor(url)));
         const info = (await bridge.request("tab_open", { url, active: false }, 60_000, target)) as TabRow;
         const p = target ? labelOf(target) : lower(bridge.profiles()[0] ?? "");
         opened.push({ tab: mk(p, info.id), info });
@@ -371,6 +475,18 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     noteHistory({ profile: opened[0]!.tab.profile, tabId: opened[0]!.tab.id, url: opened[0]!.info.url });
     const lines = opened.map(({ tab, info }) => `${tab.handle}  ${clip(info.title ?? "", 60)}  ${clip(info.url ?? "", 80)}`);
     const parts = [wrapUntrusted("*", "", lines.join("\n"))];
+    let groupFailed = false;
+    if (a.group) {
+      try {
+        parts.push(await groupOpened(opened[0]!.tab.profile, a.group, a.color, opened.map((o) => o.tab.id)));
+      } catch (e) {
+        // the tabs are open already: report them together with the failure so the caller can still use or close them
+        parts.push(msg(e));
+        noteHistory({ error: clip(msg(e), 200) });
+        groupFailed = true;
+      }
+    }
+    if (groupFailed) return { text: parts.join("\n"), failed: true };
     if (a.read) for (const { tab } of opened) parts.push(await read({ handle: tab.handle, mode: a.read }));
     return parts.join("\n");
   }
@@ -613,10 +729,10 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       try {
         const c = await readCaps(p);
         kind = await browserOfProfile(p);
-        line = `${lower(p)} ${kind ?? `${c.browser}?`} debugger:${yn(c.debugger)} documentIds:${yn(c.documentIds)} ${c.problem ?? "ok"}`;
+        line = `${lower(p)} ${kind ?? `${c.browser}?`} debugger:${yn(c.debugger)} documentIds:${yn(c.documentIds)} groups:${yn(c.groups)} names:${yn(c.groupNames)} ${c.problem ?? "ok"}`;
       } catch (e) {
         kind = await browserOfProfile(p);
-        line = `${lower(p)} ${kind ?? "?"} debugger:? documentIds:? ${clip(msg(e), 200)}`;
+        line = `${lower(p)} ${kind ?? "?"} debugger:? documentIds:? groups:? names:? ${clip(msg(e), 200)}`;
       }
       lines.push(def !== undefined && kind === def ? `${line} default` : line);
     }
@@ -750,8 +866,8 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
     if (!parsed.success) {
       throw new UsageError(parsed.error.issues.map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; "));
     }
-    const d = parsed.data as { action?: string; close?: string[]; urls?: string[]; profile?: string };
-    const label = v === "admin" ? (d.action === "watch" ? "watch" : undefined) : v === "tabs" && d.close?.length ? undefined : v;
+    const d = parsed.data as { action?: string; close?: string[]; closeGroup?: string; urls?: string[]; profile?: string };
+    const label = v === "admin" ? (d.action === "watch" ? "watch" : undefined) : v === "tabs" && (d.close?.length || d.closeGroup) ? undefined : v;
     const rec: HistoryDraft = { profile: d.profile, url: v === "open" ? d.urls?.[0] : undefined };
     try {
       const r = await recs.run(rec, () => (handlers[v] as (a: unknown) => Promise<string | Outcome>)(parsed.data));

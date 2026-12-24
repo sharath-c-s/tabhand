@@ -144,6 +144,7 @@ async function actor(tabId: number) {
     exec: (frameId, documentId, cmd, args) =>
       runPinned(chrome.scripting as never, (t) => ensureContent(t as ScriptTarget), tabId, frameId, documentId, cmd, args),
     hasDebugger: caps().debugger,
+    inBackground: async () => !(await getTab(tabId)).active,
     debug: (fn) => {
       const c = caps();
       if (!c.debugger) throw new Error(noDebugger(c.browser));
@@ -283,6 +284,10 @@ async function handle(method: string, params: unknown): Promise<unknown> {
     case "select": {
       const p = methods.select.params.parse(params);
       return (await actor(p.tabId)).select(p.ref, p.option);
+    }
+    case "date": {
+      const p = methods.date.params.parse(params);
+      return (await actor(p.tabId)).date(p.ref, p.value);
     }
     case "check": {
       const p = methods.check.params.parse(params);

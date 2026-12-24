@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>switches</title>
+<style>.vh { position: absolute; width: 1px; height: 1px; opacity: 0; clip: rect(0 0 0 0); overflow: hidden; }</style></head>
+<body>
+<a href="/in/me">Profile</a>
+<div role="dialog" aria-label="Edit intro">
+  <div class="toggle">
+    <input id="notify" class="vh" type="checkbox" role="switch">
+    <label for="notify" id="notify-track">Notify network</label>
+  </div>
+  <button id="dark" role="switch" aria-checked="false">Dark mode</button>
+  <button id="bold" aria-pressed="false">Bold</button>
+</div>
+<form id="apply-form">
+  <label for="fn">First Name *</label><input id="fn">
+  <label for="mp">Mobile Phone *</label><input id="mp" value="+93 +355">
+  <div class="consent"><input id="consent" type="checkbox" data-zero><span>I agree to the processing of my data</span></div>
+</form>
+<script>
+(function () {
+  var n = document.getElementById("notify");
+  n.addEventListener("change", function () { n.setAttribute("aria-checked", String(n.checked)); });
+  document.getElementById("dark").addEventListener("click", function (e) {
+    var b = e.currentTarget; b.setAttribute("aria-checked", String(b.getAttribute("aria-checked") !== "true"));
+  });
+  document.getElementById("bold").addEventListener("click", function (e) {
+    var b = e.currentTarget; b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+  });
+})();
+</script>
+</body></html>

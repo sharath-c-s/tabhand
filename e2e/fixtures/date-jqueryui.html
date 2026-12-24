@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>date jquery ui</title></head>
+<body>
+<label for="dob">Date of Birth</label>
+<input id="dob" readonly autocomplete="off">
+<script>
+(function () {
+  var names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var input = document.getElementById("dob");
+  var max = { y: 2011, m: 11, d: 24 };
+  var y = max.y, m = max.m;
+  var div = null;
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  function draw() {
+    var h = '<div class="ui-datepicker-header"><a class="ui-datepicker-prev" data-handler="prev" data-event="click" title="Prev"><span>Prev</span></a>' +
+      '<a class="ui-datepicker-next" data-handler="next" data-event="click" title="Next"><span>Next</span></a><div class="ui-datepicker-title">' +
+      '<select class="ui-datepicker-month" data-handler="selectMonth" data-event="change">';
+    names.forEach(function (n, i) { h += '<option value="' + i + '"' + (i === m ? " selected" : "") + ">" + n + "</option>"; });
+    h += '</select><select class="ui-datepicker-year" data-handler="selectYear" data-event="change">';
+    for (var yy = 1956; yy <= 2011; yy++) h += '<option value="' + yy + '"' + (yy === y ? " selected" : "") + ">" + yy + "</option>";
+    h += '</select></div></div><table class="ui-datepicker-calendar"><thead><tr>';
+    ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].forEach(function (w) { h += "<th><span>" + w + "</span></th>"; });
+    h += "</tr></thead><tbody>";
+    var first = new Date(y, m, 1).getDay();
+    var count = new Date(y, m + 1, 0).getDate();
+    for (var r = 0; r < 6; r++) {
+      h += "<tr>";
+      for (var c = 0; c < 7; c++) {
+        var d = r * 7 + c - first + 1;
+        if (d < 1 || d > count) h += '<td class=" ui-datepicker-other-month ui-datepicker-unselectable ui-state-disabled">&#160;</td>';
+        else if (new Date(y, m, d) > new Date(max.y, max.m, max.d)) h += '<td class=" ui-datepicker-unselectable ui-state-disabled"><span class="ui-state-default">' + d + "</span></td>";
+        else h += '<td data-handler="selectDay" data-event="click" data-month="' + m + '" data-year="' + y + '"><a class="ui-state-default" href="#">' + d + "</a></td>";
+      }
+      h += "</tr>";
+    }
+    div.innerHTML = h + "</tbody></table>";
+  }
+  function open() {
+    if (div) return;
+    div = document.createElement("div");
+    div.id = "ui-datepicker-div";
+    div.className = "ui-datepicker ui-widget";
+    document.body.appendChild(div);
+    draw();
+    div.addEventListener("click", function (e) {
+      e.preventDefault();
+      var el = e.target.closest("[data-handler]");
+      if (!el) return;
+      var h = el.getAttribute("data-handler");
+      if (h === "prev" || h === "next") { m += h === "next" ? 1 : -1; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } draw(); }
+      if (h === "selectDay") {
+        input.value = pad(Number(el.textContent)) + "-" + pad(Number(el.getAttribute("data-month")) + 1) + "-" + el.getAttribute("data-year");
+        div.remove();
+        div = null;
+      }
+    });
+    div.addEventListener("change", function (e) {
+      if (e.target.className === "ui-datepicker-month") m = Number(e.target.value);
+      if (e.target.className === "ui-datepicker-year") y = Number(e.target.value);
+      draw();
+    });
+  }
+  // opens on a trusted Enter only: a click does nothing
+  input.addEventListener("keydown", function (e) { if (e.key === "Enter") open(); });
+})();
+</script>
+</body></html>

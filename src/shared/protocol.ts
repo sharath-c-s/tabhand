@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GROUP_COLORS, GROUP_NAME_MAX, GROUP_TABS_MAX, LABEL_MAX, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_MAX_MS } from "./constants.js";
+import { DATE_VALUE, GROUP_COLORS, GROUP_NAME_MAX, GROUP_TABS_MAX, LABEL_MAX, OBSERVE_DEFAULT_MS, OBSERVE_MAX_MS, WAIT_MAX_MS } from "./constants.js";
 
 export const hello = z.object({
   type: z.literal("hello"),
@@ -30,6 +30,7 @@ const readTextParams = z.object({
 const ref = z.string().regex(/^f\d+e\d+$/, "ref must look like f0e12 (take one from snapshot)");
 const fillParams = z.object({ tabId: z.number().int(), ref, value: z.string().max(100_000) });
 const selectParams = z.object({ tabId: z.number().int(), ref, option: z.string().max(1000) });
+const dateParams = z.object({ tabId: z.number().int(), ref, value: z.string().regex(DATE_VALUE, "date takes YYYY-MM-DD, or YYYY-MM for a month picker") });
 const checkParams = z.object({ tabId: z.number().int(), ref, on: z.boolean() });
 const clickParams = z.object({ tabId: z.number().int(), ref });
 const pressParams = z.object({ tabId: z.number().int(), key: z.string().min(1).max(32), ref: ref.optional() });
@@ -80,6 +81,7 @@ export const methods = {
   fill: { params: fillParams },
   select: { params: selectParams },
   check: { params: checkParams },
+  date: { params: dateParams },
   click: { params: clickParams },
   press: { params: pressParams },
   wait_for: { params: waitForParams },

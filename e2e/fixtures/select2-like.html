@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>select2 like dropdown</title></head>
+<body>
+<h1>Preferences</h1>
+<label for="s2">Country</label>
+<div id="s2" role="combobox" tabindex="0" aria-expanded="false" aria-controls="results">
+  <span id="rendered" class="select2-selection__rendered">Choose</span>
+</div>
+<div id="drop" hidden>
+  <input id="s2search" type="text" role="searchbox" aria-label="Search" aria-controls="results" autocomplete="off">
+  <ul id="results" role="listbox" hidden>
+    <li role="option" id="r-fr" class="select2-results__option" aria-selected="false" hidden>France</li>
+    <li role="option" id="r-de" class="select2-results__option" aria-selected="false" hidden>Germany</li>
+    <li role="option" id="r-es" class="select2-results__option" aria-selected="false" hidden>Spain</li>
+  </ul>
+</div>
+<script>
+// Opens on mousedown only (a bare click does nothing). Options ignore click and mousedown; only the keyboard picks.
+var res = document.getElementById("results"), s2 = document.getElementById("s2"), drop = document.getElementById("drop"), rendered = document.getElementById("rendered");
+var q = document.getElementById("s2search"), opts = [].slice.call(document.querySelectorAll("#results li")), cur = 0;
+function vis() { return opts.filter(function (o) { return !o.hidden; }); }
+function hl(i) {
+  var l = vis(); cur = Math.max(0, Math.min(i, l.length - 1));
+  opts.forEach(function (o) { o.classList.remove("select2-results__option--highlighted"); });
+  if (l.length) l[cur].classList.add("select2-results__option--highlighted");
+}
+function narrow() {
+  var t = q.value.toLowerCase();
+  opts.forEach(function (o) { o.hidden = o.textContent.toLowerCase().indexOf(t) < 0; });
+  hl(0);
+}
+s2.addEventListener("mousedown", function () {
+  drop.hidden = false; res.hidden = false; s2.setAttribute("aria-expanded", "true"); q.value = ""; narrow(); q.focus();
+});
+q.addEventListener("input", narrow);
+q.addEventListener("keydown", function (e) {
+  if (e.key === "ArrowDown") { e.preventDefault(); hl(cur + 1); }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    var o = vis()[cur];
+    if (o) {
+      opts.forEach(function (x) { x.setAttribute("aria-selected", String(x === o)); });
+      rendered.textContent = o.textContent; drop.hidden = true; res.hidden = true; opts.forEach(function (x) { x.hidden = true; }); s2.setAttribute("aria-expanded", "false");
+    }
+  }
+});
+</script>
+</body>
+</html>

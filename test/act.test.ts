@@ -177,6 +177,78 @@ describe("select, check, click", () => {
   it("click returns isSubmit", async () => {
     expect(await setup({ clicked: true, isSubmit: true }).actor.click("f0e4")).toEqual({ ref: "f0e4", clicked: true, isSubmit: true });
   });
+  it("click on a listbox option that stays put falls back to keys scoped to it", async () => {
+    let states = 0;
+    // the page reacts only to the trusted key: the option is gone once a debugger key went out
+    let out: unknown[] = [];
+    const { actor, sent, calls } = setup((cmd) => {
+      if (cmd === "click") return { clicked: true, isSubmit: false, option: true };
+      if (cmd === "optionState") return states++ === 0 || out.length === 0 ? { live: true, selected: false, highlighted: true, owner: "e7" } : { live: false, selected: false, highlighted: false };
+      if (cmd === "key") return { effect: false };
+      return { focused: true };
+    });
+    out = sent;
+    expect(await actor.click("f0e4")).toEqual({ ref: "f0e4", clicked: true, isSubmit: false, via: "keyboard", verified: true });
+    expect(calls.filter((c) => c.cmd === "focus")[0]!.args).toEqual({ ref: "e7" });
+    expect(sent.map((s) => (s.params as { key: string }).key)).toEqual(["Enter", "Enter"]);
+  });
+  it("click on a listbox option uses a synthetic key and no debugger key when the page reacts to it", async () => {
+    let states = 0;
+    const { actor, sent, calls } = setup((cmd) => {
+      if (cmd === "click") return { clicked: true, isSubmit: false, option: true };
+      if (cmd === "optionState") return states++ === 0 ? { live: true, selected: false, highlighted: true, owner: "e7" } : { live: false, selected: false, highlighted: false };
+      if (cmd === "key") return { effect: true };
+      return { focused: true };
+    });
+    expect(await actor.click("f0e4")).toMatchObject({ via: "keyboard", verified: true });
+    expect(calls.filter((c) => c.cmd === "key").map((c) => c.args.key)).toEqual(["Enter"]);
+    expect(sent).toEqual([]);
+  });
+  it("press in a background tab falls back to the debugger key when the synthetic key had no effect", async () => {
+    const { actor, sent } = setup((cmd) => (cmd === "key" ? { effect: false } : {}), { inBackground: async () => true });
+    expect(await actor.press("Enter")).toEqual({ key: "Enter", via: "debugger" });
+    expect(sent).toHaveLength(2);
+  });
+  it("press with a ref in a background tab sends the synthetic key to the frame of the ref", async () => {
+    const { actor, calls, sent } = setup((cmd) => (cmd === "key" ? { effect: true } : {}), { inBackground: async () => true });
+    expect(await actor.press("Enter", "f3e5")).toEqual({ key: "Enter", ref: "f3e5", via: "dom" });
+    expect(calls.filter((c) => c.cmd === "key")).toEqual([{ frameId: 3, documentId: "doc3", cmd: "key", args: expect.objectContaining({ key: "Enter" }) }]);
+    expect(sent).toEqual([]);
+  });
+  it("press with a ref whose document id is unknown after focus skips the synthetic key and uses the trusted path", async () => {
+    const documents: Record<number, string> = { 0: "doc0", 3: "doc3" };
+    const { actor, calls, sent } = setup(
+      (cmd) => {
+        if (cmd === "focus") delete documents[3];
+        return cmd === "key" ? { effect: true } : {};
+      },
+      { documents, inBackground: async () => true },
+    );
+    expect(await actor.press("Enter", "f3e5")).toEqual({ key: "Enter", ref: "f3e5", via: "debugger" });
+    expect(calls.filter((c) => c.cmd === "key")).toEqual([]);
+    expect(sent).toHaveLength(2);
+  });
+  it("press in a background tab reports via dom when the page reacted", async () => {
+    const { actor, sent } = setup((cmd) => (cmd === "key" ? { effect: true } : {}), { inBackground: async () => true });
+    expect(await actor.press("Enter")).toEqual({ key: "Enter", via: "dom" });
+    expect(sent).toEqual([]);
+  });
+  it("click on an option with no popup input or trigger tied to it sends no key and says unverified", async () => {
+    const { actor, sent } = setup((cmd) => (cmd === "click" ? { clicked: true, isSubmit: false, option: true } : { live: true, selected: false, highlighted: true }));
+    expect(await actor.click("f0e4")).toEqual({
+      ref: "f0e4",
+      clicked: true,
+      isSubmit: false,
+      verified: false,
+      note: "no popup input or trigger tied to the option to send keys to",
+    });
+    expect(sent).toEqual([]);
+  });
+  it("click on an option the widget already took makes no key press", async () => {
+    const { actor, sent } = setup((cmd) => (cmd === "click" ? { clicked: true, isSubmit: false, option: true } : { live: false, selected: false, highlighted: false }));
+    expect(await actor.click("f0e4")).toEqual({ ref: "f0e4", clicked: true, isSubmit: false });
+    expect(sent).toEqual([]);
+  });
   it("check surfaces a page failure", async () => {
     await expect(setup({ error: "state did not change: still unchecked" }).actor.check("f0e3", true)).rejects.toThrow(/did not change/);
   });
@@ -185,7 +257,7 @@ describe("select, check, click", () => {
 describe("press", () => {
   it("sends keyDown and keyUp for Enter with text", async () => {
     const { actor, sent } = setup({});
-    expect(await actor.press("Enter")).toEqual({ key: "Enter" });
+    expect(await actor.press("Enter")).toEqual({ key: "Enter", via: "debugger" });
     expect(sent).toEqual([
       { method: "Input.dispatchKeyEvent", params: { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" } },
       { method: "Input.dispatchKeyEvent", params: { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } },
@@ -324,11 +396,13 @@ describe("pollUntil", () => {
 });
 
 describe("select on a custom dropdown", () => {
-  type Script = { verify: { verified: boolean; noEffect?: boolean }[]; find?: (n: number) => object; center?: object };
+  type Script = { verify: { verified: boolean; noEffect?: boolean }[]; find?: (n: number) => object; center?: object; state?: (n: number) => object };
   function custom(script: Script) {
     let finds = 0;
     let verifies = 0;
+    let states = 0;
     return setup((cmd) => {
+      if (cmd === "optionState" && script.state) return script.state(states++);
       if (cmd === "select") return { notNative: true };
       if (cmd === "pointerClick") return { clicked: true, before: "Select" };
       if (cmd === "findOption") return script.find ? script.find(finds++) : { ref: "e9", shown: 2 };
@@ -346,10 +420,10 @@ describe("select on a custom dropdown", () => {
   it("opens, finds, clicks and verifies without the debugger", async () => {
     const { actor, calls, sent } = custom({ verify: [ok] });
     expect(await actor.select("f0e2", "Dev")).toEqual({ ref: "f0e2", selected: true, via: "dom", verified: true });
-    expect(calls.map((c) => c.cmd)).toEqual(["select", "pointerClick", "findOption", "pointerClick", "readChoice"]);
-    expect(calls[1]!.args).toEqual({ ref: "e2", open: true });
-    expect(calls[3]!.args).toEqual({ ref: "e9" });
-    expect(calls[4]!.args).toEqual({ ref: "e2", option: "Dev", before: "Select", optionRef: "e9", typedInto: false, shown: 2 });
+    expect(calls.map((c) => c.cmd)).toEqual(["select", "blockSubmits", "pointerClick", "findOption", "pointerClick", "readChoice", "blockSubmits"]);
+    expect(calls[2]!.args).toEqual({ ref: "e2", open: true });
+    expect(calls[4]!.args).toEqual({ ref: "e9" });
+    expect(calls[5]!.args).toEqual({ ref: "e2", option: "Dev", before: "Select", optionRef: "e9", typedInto: false, shown: 2 });
     expect(sent).toEqual([]);
   });
 
@@ -415,6 +489,65 @@ describe("select on a custom dropdown", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  const kinds = (sent: { params?: object }[]) => sent.map((s) => `${(s.params as { type: string; key: string }).type}:${(s.params as { key: string }).key}`);
+  const cantClick = { error: NOT_CLICKABLE };
+
+  it("picks by ArrowDown then Enter on the owner when clicks do nothing", async () => {
+    const { actor, sent, calls } = custom({
+      verify: [none, ok],
+      center: cantClick,
+      state: (n) => ({ live: true, selected: false, highlighted: n >= 2, owner: "e7" }),
+    });
+    expect(await actor.select("f0e2", "Dev")).toEqual({ ref: "f0e2", selected: true, via: "keyboard", verified: true });
+    // the state mock highlights on its third read, whatever was pressed: the second ArrowDown already counts as seen
+    expect(kinds(sent)).toEqual(["rawKeyDown:ArrowDown", "keyUp:ArrowDown", "keyDown:Enter", "keyUp:Enter"]);
+    expect(calls.filter((c) => c.cmd === "focus").map((c) => c.args)).toEqual([{ ref: "e7" }]);
+    expect(calls.filter((c) => c.cmd === "readChoice").at(-1)!.args).toMatchObject({ typedInto: true });
+  });
+
+  it("reports verified false with a note naming what was tried when the keyboard pick changes nothing", async () => {
+    const { actor } = custom({ verify: [none], center: cantClick, state: () => ({ live: true, selected: false, highlighted: true, owner: "e7" }) });
+    expect(await actor.select("f0e2", "Dev")).toEqual({
+      ref: "f0e2",
+      selected: false,
+      via: "keyboard",
+      verified: false,
+      note: "tried click, trusted click, keyboard ArrowDown then Enter; the combobox value did not change",
+    });
+  });
+
+  it("presses no key when the option already left or is chosen", async () => {
+    for (const st of [{ live: false }, { live: true, selected: true, owner: "e7" }]) {
+      const { actor, sent } = custom({ verify: [none], center: cantClick, state: () => st });
+      expect(await actor.select("f0e2", "Dev")).toMatchObject({ via: "dom", verified: false });
+      expect(sent).toEqual([]);
+    }
+  });
+
+  it("presses Enter, then ArrowDown, when the popup stays shut after the click", async () => {
+    const { actor, sent } = custom({ verify: [ok], find: (n) => (n < 5 ? { found: false, count: 0, popup: false } : { ref: "e9", shown: 0 }) });
+    expect(await actor.select("f0e2", "Dev")).toMatchObject({ via: "dom", verified: true });
+    expect(kinds(sent)).toEqual(["keyDown:Enter", "keyUp:Enter", "rawKeyDown:ArrowDown", "keyUp:ArrowDown"]);
+  });
+
+  it("names the keys tried when the popup never opens", async () => {
+    vi.useFakeTimers();
+    try {
+      const { actor } = custom({ verify: [ok], find: () => ({ found: false, count: 0, popup: false }) });
+      const p = actor.select("f0e2", "Dev").catch((e: Error) => e);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(((await p) as Error).message).toMatch(/timed out after 3000 ms waiting for an option.*\(tried click, Enter, ArrowDown, Space\)/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not press keys to open when a popup is already showing", async () => {
+    const { actor, sent } = custom({ verify: [ok], find: (n) => (n < 3 ? { found: false, count: 0, popup: true } : { ref: "e9", shown: 0 }) });
+    await actor.select("f0e2", "Dev");
+    expect(sent).toEqual([]);
   });
 
   it("surfaces an ambiguity failure at once", async () => {

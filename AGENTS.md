@@ -24,7 +24,7 @@ TypeScript, Node 22.13+, esbuild bundles, vitest with jsdom, `ws` for the extens
 ## Commands
 
 - `npm run typecheck`: `tsc --noEmit`.
-- `npm test`: `vitest run` (about 700 tests).
+- `npm test`: `vitest run` (about 800 tests).
 - `npm run build`: bundles into `dist/` (server.js, cli.js, extension, extension-firefox). This overwrites the live unpacked extension.
 - `node scripts/smoke.mjs --profile <name>`: live check against a connected profile with a local fixture server.
 - Restart the daemon: `launchctl kickstart -k gui/$(id -u)/com.tabhand.daemon`. Extensions reconnect within 20 s.
@@ -39,7 +39,7 @@ TypeScript, Node 22.13+, esbuild bundles, vitest with jsdom, `ws` for the extens
 - Do not change manifest permissions or the key without a written reason. It disables the extension or changes its id.
 - Page text returned to agents stays inside `<untrusted-page-content>` tags.
 - Values never go into AppleScript source. Pass them as argv items.
-- Keep `content.js` under the size budget (minified, about 24 KB) and `tools/list` under 3200 bytes.
+- Keep `content.js` under the size budget (minified, 36 KB: the submit guard and the calendar bounds need the room) and `tools/list` under 3200 bytes.
 - Plain short sentences in docs. No em dashes. One paragraph is one line.
 - Commit docs and code by explicit path when several workers share the tree.
 

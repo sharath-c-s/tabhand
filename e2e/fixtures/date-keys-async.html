@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>keyboard date picker, async</title></head>
+<body>
+<label for="when">Appointment</label>
+<input id="when" readonly value="15-06-2026" placeholder="DD-MM-YYYY" autocomplete="off">
+<script>
+// reacts 30 ms after the key, as pickers that render in a frame callback do; no calendar markup: Enter opens, PageUp/PageDown move a month, arrows move a day, Enter commits
+(function () {
+  var input = document.getElementById("when");
+  var open = false;
+  var f = new Date(2026, 5, 15);
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  input.addEventListener("keydown", function (e) {
+    setTimeout(function () { react(e); }, 30);
+  });
+  var react = function (e) {
+    if (e.key === "Enter") {
+      if (open) input.value = pad(f.getDate()) + "-" + pad(f.getMonth() + 1) + "-" + f.getFullYear();
+      open = !open;
+    } else if (open && e.key === "PageDown") f = new Date(f.getFullYear(), f.getMonth() + 1, f.getDate());
+    else if (open && e.key === "PageUp") f = new Date(f.getFullYear(), f.getMonth() - 1, f.getDate());
+    else if (open && e.key === "ArrowRight") f = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1);
+    else if (open && e.key === "ArrowLeft") f = new Date(f.getFullYear(), f.getMonth(), f.getDate() - 1);
+    // the picker state shows in the DOM, as aria-expanded and a cursor attribute do on real pickers
+    input.setAttribute("aria-expanded", String(open));
+    input.setAttribute("data-cursor", f.toISOString());
+  };
+})();
+</script>
+</body></html>

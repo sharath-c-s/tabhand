@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>date popup</title></head>
+<body>
+<label for="dob">Date of Birth</label>
+<input id="dob" readonly placeholder="DD-MM-YYYY" autocomplete="off">
+<div id="cal" class="datepicker" hidden>
+  <button type="button" id="prev" aria-label="Previous month">&lt;</button>
+  <span id="title"></span>
+  <button type="button" id="next" aria-label="Next month">&gt;</button>
+  <table><tbody id="days"></tbody></table>
+</div>
+<script>
+(function () {
+  var names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  var input = document.getElementById("dob");
+  var cal = document.getElementById("cal");
+  var y = 2026, m = 11;
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  function render() {
+    document.getElementById("title").textContent = names[m] + " " + y;
+    var body = document.getElementById("days");
+    body.innerHTML = "";
+    var first = new Date(y, m, 1).getDay();
+    for (var r = 0; r < 6; r++) {
+      var tr = document.createElement("tr");
+      for (var c = 0; c < 7; c++) {
+        var d = new Date(y, m, 1 - first + r * 7 + c);
+        var td = document.createElement("td");
+        td.textContent = String(d.getDate());
+        if (d.getMonth() < m || d.getFullYear() < y) td.className = "old";
+        else if (d.getMonth() > m || d.getFullYear() > y) td.className = "new";
+        else if (d.getDate() === 13) td.className = "disabled";
+        td.addEventListener("click", (function (date, cell) {
+          return function () {
+            if (/disabled/.test(cell.className)) return;
+            input.value = pad(date.getDate()) + "-" + pad(date.getMonth() + 1) + "-" + date.getFullYear();
+            cal.hidden = true;
+          };
+        })(d, td));
+        tr.appendChild(td);
+      }
+      body.appendChild(tr);
+    }
+  }
+  function step(n) { m += n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } render(); }
+  document.getElementById("prev").addEventListener("click", function () { step(-1); });
+  document.getElementById("next").addEventListener("click", function () { step(1); });
+  input.addEventListener("click", function () { cal.hidden = false; render(); });
+})();
+</script>
+</body></html>

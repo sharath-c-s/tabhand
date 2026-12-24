@@ -42,6 +42,8 @@ export interface WalkOptions {
   onTruncate?: () => void;
   /** Link lines also carry `href=<absolute url>`; the `search --tab` result extraction needs it. */
   hrefs?: boolean;
+  /** Renders an open calendar widget as outline lines; undefined means the element is not one. */
+  calendar?: (state: RefState, el: Element, depth: number) => OutlineNode[] | undefined;
 }
 
 export const REDACTED = "[redacted]";
@@ -58,6 +60,9 @@ const CONTROL_ROLES = new Set([
 ]);
 const OPTION_LIKE = new Set(["option", "menuitem", "menuitemradio", "treeitem"]);
 const STATE_ROLES = new Set(["checkbox", "radio", "switch"]);
+const TOGGLE_ROLES = new Set(["checkbox", "switch"]);
+/** Label text longer than this is a container's text, not a checkbox's name. */
+const MAX_TOGGLE_LABEL = 200;
 const LABEL_NOISE = "input, select, textarea, button, [role=combobox], [role=listbox], [role=option], [aria-hidden=true]";
 const REQUIRED_MARK = /\s*[*✱]\s*$/;
 const TOKEN = /^[a-z-]{1,40}$/;
@@ -110,7 +115,7 @@ export function isVisible(el: Element): boolean {
   return !parent || isVisible(parent);
 }
 
-function hasSize(el: Element): boolean {
+export function hasSize(el: Element): boolean {
   const r = el.getBoundingClientRect();
   return r.width > 0 || r.height > 0;
 }
@@ -118,7 +123,7 @@ function hasSize(el: Element): boolean {
 const boxed = (el: Element): boolean => isVisible(el) && hasSize(el);
 
 /** Styled-checkbox pattern: the control is 0x0 but a visible label stands in for it. */
-function hasVisibleLabel(el: Element): boolean {
+export function visibleLabel(el: Element): Element | undefined {
   const labels: Element[] = Array.from((el as HTMLInputElement).labels ?? []);
   const wrapping = el.closest("label");
   if (wrapping) labels.push(wrapping);
@@ -127,11 +132,12 @@ function hasVisibleLabel(el: Element): boolean {
     const target = id ? root.getElementById?.(id) : null;
     if (target) labels.push(target);
   }
-  return labels.some(boxed);
+  return labels.find(boxed);
 }
 
 /** Controls pass on their own box or a visible label's; callers have already checked isVisible. */
-const controlShown = (el: Element): boolean => hasSize(el) || hasVisibleLabel(el);
+const controlShown = (el: Element): boolean =>
+  hasSize(el) || !!visibleLabel(el) || (TOGGLE_ROLES.has(roleOf(el)) && !!el.parentElement && boxed(el.parentElement));
 
 interface Budget {
   left: number;
@@ -185,10 +191,17 @@ function isFormControl(el: Element): boolean {
     const t = inputType(el);
     return t !== "hidden" && !BUTTON_INPUTS.has(t);
   }
-  return tag === "textarea" || tag === "select" || isEditable(el) || CONTROL_ROLES.has(el.getAttribute("role") ?? "");
+  return tag === "textarea" || tag === "select" || isEditable(el) || CONTROL_ROLES.has(el.getAttribute("role") ?? "") || isToggleButton(el);
+}
+
+/** A button that carries on/off state in aria-pressed or aria-checked. */
+function isToggleButton(el: Element): boolean {
+  const r = el.getAttribute("role");
+  return (r === "button" || (r === null && el.localName === "button")) && (el.hasAttribute("aria-pressed") || el.hasAttribute("aria-checked"));
 }
 
 export function roleOf(el: Element): string {
+  if (isToggleButton(el)) return "switch";
   const explicit = el.getAttribute("role");
   if (explicit && TOKEN.test(explicit)) return explicit;
   const tag = el.localName;
@@ -218,6 +231,21 @@ function nearestLabelText(el: Element, stop: Element): string {
   for (let cur: Element | null = el; cur && cur !== stop; cur = cur.parentElement) {
     for (let s = cur.previousElementSibling; s; s = s.previousElementSibling) {
       if (s.localName === "label") return textOf(s);
+    }
+  }
+  return "";
+}
+
+/** First text beside a toggle, after it then before it, in the same parent; text over the cap belongs to a container and is skipped. */
+function siblingText(el: Element): string {
+  for (const dir of ["nextSibling", "previousSibling"] as const) {
+    for (let n = el[dir]; n; n = n[dir]) {
+      if ((n.nodeType !== 3 && n.nodeType !== 1) || (n.nodeType === 1 && (n as Element).matches(LABEL_NOISE))) continue;
+      const t = norm(n.textContent);
+      if (t) {
+        if (t.length <= MAX_TOGGLE_LABEL) return t;
+        break;
+      }
     }
   }
   return "";
@@ -254,24 +282,32 @@ function forLabels(el: Element): Element[] {
 }
 
 function rawLabel(el: Element): string {
+  if (el.localName === "button" || isToggleButton(el)) {
+    const own = accessibleName(el);
+    if (own) return own;
+  }
+  const toggle = TOGGLE_ROLES.has(roleOf(el));
+  const cap = toggle ? MAX_TOGGLE_LABEL : Infinity;
   const named = labelledBy(el);
-  if (named) return named;
+  if (named && named.length <= cap) return named;
   const aria = norm(el.getAttribute("aria-label"));
   if (aria) return aria;
   for (const l of forLabels(el)) {
     const t = textOf(l);
-    if (t) return t;
+    if (t && t.length <= cap) return t;
   }
   const wrapping = el.closest("label");
   if (wrapping) {
     const t = textOf(wrapping);
-    if (t && t.length <= 3 * MAX_LABEL) return t;
+    if (t && t.length <= (toggle ? MAX_TOGGLE_LABEL : 3 * MAX_LABEL)) return t;
   }
+  const beside = toggle ? siblingText(el) : "";
+  if (beside) return beside;
   const fieldset = el.closest("fieldset");
   const legend = fieldset ? legendText(fieldset) : "";
   if (fieldset && legend) return `${legend} ${nearestLabelText(el, fieldset)}`.trim();
   return (
-    norm(el.getAttribute("placeholder")) || norm(el.getAttribute("title")) || precedingText(el)
+    norm(el.getAttribute("placeholder")) || norm(el.getAttribute("title")) || (toggle ? "" : precedingText(el))
   );
 }
 
@@ -419,7 +455,7 @@ function describeControl(state: RefState, el: Element): Field {
     field.optionCount = opts.length;
   }
   if (type === "checkbox" || type === "radio") field.checked = (el as HTMLInputElement).checked;
-  else if (STATE_ROLES.has(role)) field.checked = el.getAttribute("aria-checked") === "true";
+  else if (STATE_ROLES.has(role)) field.checked = el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true";
   const description = clip(textByIds(el, "aria-describedby"), MAX_DESCRIPTION);
   if (description) field.description = description;
   if (el.getAttribute("aria-invalid") === "true") field.invalid = true;
@@ -455,7 +491,7 @@ function dialogName(el: Element): string {
 }
 
 /** A listbox is closed when it is hidden or its trigger (aria-controls or aria-owns) says aria-expanded=false. */
-function isClosedListbox(el: Element): boolean {
+export function isClosedListbox(el: Element): boolean {
   if (!isVisible(el)) return true;
   const id = el.getAttribute("id");
   if (!id) return false;
@@ -488,6 +524,11 @@ export function buildOutline(state: RefState, root: ParentNode, opts: WalkOption
       return null;
     }
     if (role === "listbox" && isClosedListbox(el)) return null;
+    const cal = opts.calendar?.(state, el, depth);
+    if (cal) {
+      nodes.push(...cal);
+      return null;
+    }
     const heading = /^h[1-6]$/.test(tag);
     if (heading || role === "heading") {
       if (!isVisible(el)) return null;

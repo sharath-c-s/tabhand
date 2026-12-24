@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ng-select like dropdown</title></head>
+<body>
+<h1>Apply</h1>
+<form>
+  <label for="cc">Mobile Phone</label>
+  <div id="cc" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="lb">
+    <span id="value" class="ng-value-label"></span>
+  </div>
+  <div id="panel" hidden>
+    <input id="search" type="text" role="searchbox" aria-label="Search" aria-controls="lb" autocomplete="off">
+    <ul id="lb" role="listbox" hidden>
+      <li role="option" id="o-in" class="ng-option" hidden>India</li>
+      <li role="option" id="o-id" class="ng-option" hidden>Indonesia</li>
+      <li role="option" id="o-us" class="ng-option" hidden>United States</li>
+      <li role="option" id="o-uk" class="ng-option" hidden>United Kingdom</li>
+    </ul>
+  </div>
+  <button type="button" id="cancel">Cancel</button>
+</form>
+<script>
+// Opens only on a Enter, ArrowDown or Space keydown. Clicks and mouse events do nothing, on the box and on the options.
+// keyLog holds isTrusted of every keydown received. With #strict the widget ignores untrusted keys. `trustedForTest` lets jsdom tests stand in for a debugger key.
+var keyLog = window.keyLog = [], strict = location.hash === "#strict";
+function accepts(e) { return !strict || e.isTrusted || e.trustedForTest === true; }
+document.addEventListener("keydown", function (e) { keyLog.push(e.isTrusted || e.trustedForTest === true); }, true);
+var box = document.getElementById("cc"), panel = document.getElementById("panel");
+var search = document.getElementById("search"), value = document.getElementById("value");
+var lb = document.getElementById("lb"), items = [].slice.call(document.querySelectorAll("#lb li")), marked = -1;
+function shown() { return items.filter(function (li) { return !li.hidden; }); }
+function mark(i) {
+  var list = shown();
+  items.forEach(function (li) { li.classList.remove("ng-option-marked"); });
+  marked = Math.max(0, Math.min(i, list.length - 1));
+  if (!list.length) { search.removeAttribute("aria-activedescendant"); return; }
+  list[marked].classList.add("ng-option-marked");
+  search.setAttribute("aria-activedescendant", list[marked].id);
+}
+function open() { panel.hidden = false; lb.hidden = false; box.setAttribute("aria-expanded", "true"); search.value = ""; filter(); search.focus(); }
+function close() { panel.hidden = true; lb.hidden = true; items.forEach(function (li) { li.hidden = true; }); box.setAttribute("aria-expanded", "false"); box.focus(); }
+function filter() {
+  var q = search.value.toLowerCase();
+  items.forEach(function (li) { li.hidden = li.textContent.toLowerCase().indexOf(q) < 0; });
+  mark(0);
+}
+box.addEventListener("keydown", function (e) {
+  if (!accepts(e)) return;
+  if (e.key === "Enter" || e.key === "ArrowDown" || e.key === " ") { e.preventDefault(); open(); }
+});
+search.addEventListener("input", filter);
+search.addEventListener("keydown", function (e) {
+  if (!accepts(e)) return;
+  if (e.key === "ArrowDown") { e.preventDefault(); mark(marked + 1); }
+  if (e.key === "ArrowUp") { e.preventDefault(); mark(marked - 1); }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    var li = shown()[marked];
+    if (li) { value.textContent = li.textContent; close(); }
+  }
+  if (e.key === "Escape") close();
+});
+</script>
+</body>
+</html>

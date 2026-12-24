@@ -5,6 +5,8 @@ export const WAIT_MAX_MS = 60_000;
 export const OBSERVE_DEFAULT_MS = 5000;
 export const OBSERVE_MAX_MS = 30_000;
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** The value of a `date` step: `YYYY-MM-DD`, or `YYYY-MM` for a month picker. Shape only; the date itself is checked in the extension. */
+export const DATE_VALUE = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/;
 
 export const DEFAULT_READ_CHARS = 20_000;
 export const OUTLINE_CAP = 40_000;

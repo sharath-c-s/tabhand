@@ -4,12 +4,14 @@ Branch at last update: `main`. Last update: 2026-12-22.
 
 ## Shipped
 
+- 2026-12-24: form widgets. `select` drives dropdowns that open only on keys or ignore option clicks (ng-select, select2 style); new act step `date <ref> <YYYY-MM-DD|YYYY-MM>` for native inputs, calendar pickers (jQuery UI and select-based included), month pickers and a labelled last-resort value write; switches and hidden checkboxes listed with on/off; checkbox labels never taken from a large ancestor. Safety: a submit guard around every key tabhand sends, keys only to the widget's own input, an other-field guard that restores and fails loudly, synthetic keys first so widgets work in background tabs. Verified live on a real form (a date of birth, two month pickers, a country code).
 - 2026-12-23: tab groups. `open --group <name> [--color c]`, group labels in `tabs`, `tabs --group|--ungroup|--close-group`. Works through the Chromium tab group API (Chrome, Brave) and Firefox when it has `tabs.group`. Titles and colors need the optional `tabGroups` permission (popup button). Group names are remembered per browser session. Dia exposes the API but rejects every call, so Dia answers NOT_SUPPORTED. Not yet run live in Chrome or Brave.
 - 2026-12-22: web client. `read <url>` over plain HTTP with an SSRF guard, caps, typed error codes and per-host cooldown; site fast paths (GitHub, Stack Exchange, npm, PyPI, Wikipedia, Hacker News, arXiv); routed hosts read through the real tab; `search` with Exa (default), SearXNG or Brave; `config` verb; optional SearXNG compose, tab search and yt-dlp captions. MCP now has `search` instead of `admin`.
 - 2026-10-31: P0 spine, WebSocket bridge with Origin check and mutual HMAC pairing.
 - 2026-11-02: P1 read tools and P2 act tools, review fixes.
 - 2026-11-11: `select` drives custom dropdowns, comboboxes and typeaheads.
 - 2026-11-17: `tab_close` tool.
+- 2026-12-24: `select` opens dropdowns that need a trusted key and picks by keyboard when option clicks are ignored; `click <option>` falls back the same way. Checked live on a real form: a country code select.
 - 2026-11-23: one shared daemon for every session and profile.
 - 2026-12-08: `observe` for console errors and failed requests, then `upload` through a button.
 - 2026-12-22: zod-free content bundle, inject once, settle on reads only.
@@ -32,6 +34,9 @@ Branch at last update: `main`. Last update: 2026-12-22.
 - The SearXNG compose file was checked as text only, never started.
 - Safari handles are positional. They shift when windows or tabs change.
 - The MCP `tools/list` is at 3197 of 3200 bytes. A new tool field needs shorter descriptions or a higher cap.
+- The switch fix (a hidden-checkbox switch in a profile edit dialog, `role=switch`) is tested on fixtures only, never on a live page.
+- A date picker that reacts to keys only after a delay can end on the labelled value-write fallback in a real browser (seen on the async fixture), even though the field value is right.
+- `content.js` is at about 35 KB of its 36 KB budget.
 
 ## Known bugs
 
@@ -69,3 +74,4 @@ Branch at last update: `main`. Last update: 2026-12-22.
 - Running the CLI with sync `exec` in the smoke script: it blocked the fixture server in the same process. The script now runs the CLI async.
 - Tab groups in Dia (2026-12-23): `chrome.tabs.group` exists but fails with `Tab not found for session ID: TabSessionID(value: N)` for background tabs, for foreground tabs, with an explicit `createProperties.windowId`, and with retries over 5 s. Dia is refused instead.
 - Matching the peer process by name for browser identity: Dia connects from a helper named `Browser Helper (Aperitif)`. The daemon now maps the outermost `.app` bundle in the process path.
+- 2026-12-24: `date <ref> <YYYY-MM-DD|YYYY-MM>` for native, calendar and read-only date pickers (calendar, keyboard, then a direct write that says the app model may not see it); `read` lists an open calendar. `select` also accepts a trigger that shows only part of the option ("+91" for "India (+91)"). content.js is now about 30 KB. Checked live: a date of birth and two month pickers on a real form were set through the real calendar. The switch fix is still unchecked live.

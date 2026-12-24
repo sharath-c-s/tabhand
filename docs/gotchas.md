@@ -64,9 +64,15 @@ Fix: remove finished worktrees (`git worktree remove`) before running `npm test`
 
 ## content.js size budget
 
-Symptom: content.js grows past 24 KB minified and every call injects more code.
+Symptom: content.js grows past 36 KB minified (raised from 32 KB for the submit guard and the calendar bounds) and every call injects more code.
 Cause: a content-side file imports a module that pulls in zod or other large code, for example `shared/protocol.ts`.
 Fix: content and popup import only `shared/constants.ts`. Check the bundle size after `npm run build`.
+
+## Debugger keys do not reach background tabs
+
+Symptom: in Dia, `act press Enter` on a background tab answers `ok` but a widget with a `keydown` listener never reacts, and `select` on an ng-select or select2 style box times out or ends `unverified`. The same steps work when the tab is in the foreground.
+Cause: trusted keys sent through the debugger (`Input.dispatchKeyEvent`) are not delivered to a page whose tab is not the active tab of its window. jsdom tests dispatch DOM key events, so they never showed it.
+Fix: widget keys (select open keys, option picking, date keys, Escape) go out as synthetic DOM key events first (`key` content command: keydown, keypress, keyup on the focused element), and as debugger keys only when the page showed no reaction. `press` tries the synthetic key first only when the tab is not active, and says `via dom` or `via debugger`. A widget that checks `isTrusted` still gets the debugger key, which works only in a foreground tab. A widget that changes state with no DOM change, no `preventDefault` and no value change cannot be told from one that ignored the key, so it can see the key twice.
 
 ## Cleanup filters close the user's tabs
 
@@ -97,3 +103,9 @@ Fix: keep the hard parse stop at depth 4096, the 512 render depth and the 200k e
 Symptom: the `tools/list` size test fails after a new tool field.
 Cause: the cap is 3200 bytes and the list is at 3197.
 Fix: shorten descriptions, or raise the cap on purpose and say why.
+
+## Long-lived test tabs keep old state
+
+Symptom: a live check on a tab that was used across several builds behaves inconsistently (a step falls back where it worked before, a read times out after 30 s).
+Cause: older builds left values, readonly toggles or a stuck dialog in that page.
+Fix: after a behaviour change, retest on a freshly opened tab, and close the old one by its handle.

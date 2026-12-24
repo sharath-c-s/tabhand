@@ -3,9 +3,10 @@ import { DEFAULT_READ_CHARS } from "../../shared/constants.js";
 import { buildFields, buildOutline, createRefState, extractText } from "./dom.js";
 import type { RefState } from "./dom.js";
 import {
-  NOT_NATIVE, clickEl, fillEl, findOption, focusEl, isFailure, markEl, optionCenter, pointerClick, probe, readBack, readChoice, selectOption, setChecked, unmarkEl,
-  uploadEl,
+  NOT_NATIVE, clickEl, dateInfo, dateSet, fillEl, findOption, focusEl, isFailure, isFocusInFieldOrCalendar, markEl, optionCenter, optionState, pointerClick, probe, readBack, readChoice, selectOption, setChecked, blockSubmits, dispatchSyntheticKey, watchPage,
+  unmarkEl, uploadEl,
 } from "./act.js";
+import { calendarNodes, openCalendar, setPicker } from "./calendar.js";
 import { waitForQuiet } from "./settle.js";
 
 interface TabhandApi {
@@ -24,7 +25,7 @@ declare global {
 const READ_COMMANDS: ReadonlySet<string> = new Set(["snapshot", "form_fields", "read_text"]);
 
 const handlers: Record<string, (args: unknown, state: RefState) => unknown> = {
-  snapshot: (args, state) => ({ url: location.href, nodes: buildOutline(state, document.body ?? document, { hrefs: (args as { hrefs?: boolean } | null)?.hrefs === true }) }),
+  snapshot: (args, state) => ({ url: location.href, nodes: buildOutline(state, document.body ?? document, { hrefs: (args as { hrefs?: boolean } | null)?.hrefs === true, calendar: calendarNodes }) }),
   form_fields: (_args, state) => {
     let truncated = false;
     const fields = buildFields(state, document.body ?? document, { onTruncate: () => (truncated = true) });
@@ -44,12 +45,21 @@ const handlers: Record<string, (args: unknown, state: RefState) => unknown> = {
   findOption: (a, state) => findOption(state, a as Parameters<typeof findOption>[1]),
   pointerClick: (a, state) => pointerClick(state, a as Parameters<typeof pointerClick>[1]),
   optionCenter: (a, state) => optionCenter(state, a as Parameters<typeof optionCenter>[1]),
+  optionState: (a, state) => optionState(state, a as Parameters<typeof optionState>[1]),
   readChoice: (a, state) => readChoice(state, a as Parameters<typeof readChoice>[1]),
   check: (a, state) => setChecked(state, a as Parameters<typeof setChecked>[1]),
   click: (a, state) => clickEl(state, a as Parameters<typeof clickEl>[1]),
   upload: (a, state) => uploadEl(state, a as Parameters<typeof uploadEl>[1]),
   mark: (a, state) => markEl(state, a as Parameters<typeof markEl>[1]),
   unmark: (a, state) => unmarkEl(state, a as Parameters<typeof unmarkEl>[1]),
+  dateInfo: (a, state) => dateInfo(state, a as Parameters<typeof dateInfo>[1]),
+  dateSet: (a, state) => dateSet(state, a as Parameters<typeof dateSet>[1]),
+  calendar: (a, state) => openCalendar(state, a as Parameters<typeof openCalendar>[1]),
+  focusInField: (a, state) => isFocusInFieldOrCalendar(state, a as Parameters<typeof isFocusInFieldOrCalendar>[1]),
+  blockSubmits: (a) => blockSubmits(a as Parameters<typeof blockSubmits>[0]),
+  watchPage: (a) => watchPage(a as Parameters<typeof watchPage>[0]),
+  key: (a) => dispatchSyntheticKey(a as Parameters<typeof dispatchSyntheticKey>[0]),
+  setPicker: (a, state) => setPicker(state, a as Parameters<typeof setPicker>[1]),
   probe: (a) => probe(a as Parameters<typeof probe>[0]),
 };
 

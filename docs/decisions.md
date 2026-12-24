@@ -59,3 +59,9 @@ Rejected: TLS impersonation, fake crawler user agents and JS challenge solving (
 Decision: the repo is public, its main branch starts from one fresh commit, and code, tests and docs use neutral examples (`work`, `personal`). Personal routing (which hosts open in which profile), the default profile and history live only in the local `tabhand.db`.
 Why: the owner wanted to publish without exposing employer names, job sites or tab history.
 Rejected: publishing the full history (old commits named the owner's employer and job sites). Keeping personal routes in config files in the repo.
+
+## Form widgets: keys, guards and the value-write fallback (2026-12-24)
+
+Decision: widget keys go out as synthetic DOM events first and as debugger keys only when the page showed no reaction, and a keyboard walk never mixes the two. Every key tabhand sends runs inside a submit guard (capture-phase submit listener that lifts itself after 10 s), and Enter goes only to the target field or the open popup. A `date` step checks the other date fields before and after, restores any it changed and fails loudly. Writing a value into a readonly date field is the last resort and the result says so.
+Why: on real forms an accidental submit or a wrong field is the worst outcome, and debugger keys do not reach background tabs in Dia.
+Rejected: trusted keys only (do not reach background tabs). Activating the tab for every key step (flips the user's view). Writing readonly fields first (the page's own model may not see it).

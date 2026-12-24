@@ -1,5 +1,7 @@
 /** Pure text helpers for the verbs: step grammar, form and outline rendering, line filters, diff, paging. */
 
+import { DATE_VALUE } from "../shared/constants.js";
+
 export const clip = (s: string, n: number): string => {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > n ? `${one.slice(0, n - 1)}~` : one;
@@ -43,6 +45,7 @@ function fieldKind(f: FormField): string {
 export function renderForm(fields: FormField[]): string {
   return fields
     .map((f) => {
+      if (f.role === "switch") return `${shortRef(f.ref)} switch "${clip(f.label ?? "", 120)}" = ${f.checked ? "on" : "off"}${f.required ? " *" : ""}${f.disabled ? " (disabled)" : ""}`;
       let line = `${shortRef(f.ref)} ${fieldKind(f)}`;
       if (f.label) line += ` "${clip(f.label, 120)}"`;
       if (f.value && f.type !== "password") line += ` = "${clip(f.value, 200)}"`;
@@ -98,6 +101,7 @@ export function sliceText(text: string, from: number, max: number): { body: stri
 export type Step =
   | { op: "fill"; ref: string; value: string }
   | { op: "select"; ref: string; option: string }
+  | { op: "date"; ref: string; value: string }
   | { op: "check"; ref: string; on: boolean }
   | { op: "click"; ref: string }
   | { op: "press"; key: string; ref?: string }
@@ -131,6 +135,11 @@ export function parseStep(step: string): Step {
       const [ref, option] = refAnd(true);
       return { op, ref, option };
     }
+    case "date": {
+      const [ref, value] = refAnd(true);
+      if (!DATE_VALUE.test(value)) throw bad("date takes YYYY-MM-DD, or YYYY-MM for a month picker");
+      return { op, ref, value };
+    }
     case "check": {
       const [ref, v] = refAnd(true);
       if (v !== "on" && v !== "off") throw bad("check takes on or off");
@@ -159,6 +168,6 @@ export function parseStep(step: string): Step {
       return { op, ref, path };
     }
     default:
-      throw bad("unknown verb, use fill, select, check, click, press, wait or upload");
+      throw bad("unknown verb, use fill, select, date, check, click, press, wait or upload");
   }
 }

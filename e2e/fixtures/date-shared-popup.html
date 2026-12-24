@@ -1,0 +1,70 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>date shared popup</title></head>
+<body>
+<form>
+<label for="from">From</label>
+<input id="from" readonly autocomplete="off" value="16 June 2014">
+<label for="to">To</label>
+<input id="to" readonly autocomplete="off" value="16 July 2018">
+</form>
+<script>
+(function () {
+  // one popup shared by both inputs, like jQuery UI: it stays open and bound to the last focused input until Escape or an outside click
+  var names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  var inputs = [document.getElementById("from"), document.getElementById("to")];
+  var div = null, bound = null, y = 2020, m = 0;
+  var stubborn = location.hash === "#stubborn";
+  function draw() {
+    var h = '<div class="ui-datepicker-header"><a class="ui-datepicker-prev" data-handler="prev" title="Prev"><span>Prev</span></a><a class="ui-datepicker-next" data-handler="next" title="Next"><span>Next</span></a><div class="ui-datepicker-title"><span class="ui-datepicker-month">' + names[m] + '</span> <span class="ui-datepicker-year">' + y + '</span></div></div><table class="ui-datepicker-calendar"><tbody>';
+    var first = new Date(y, m, 1).getDay(), count = new Date(y, m + 1, 0).getDate();
+    for (var r = 0; r < 6; r++) {
+      h += "<tr>";
+      for (var c = 0; c < 7; c++) {
+        var d = r * 7 + c - first + 1;
+        h += d < 1 || d > count ? '<td class=" ui-datepicker-other-month ui-state-disabled">&#160;</td>' : '<td data-handler="selectDay"><a class="ui-state-default" href="#">' + d + "</a></td>";
+      }
+      h += "</tr>";
+    }
+    div.innerHTML = h + "</tbody></table>";
+  }
+  function close() {
+    if (div) div.remove();
+    div = null;
+    bound = null;
+  }
+  function open(input) {
+    // a focus the page never sees (unfocused window) leaves the popup on the old input
+    if (div && stubborn) return;
+    bound = input;
+    if (!div) {
+      div = document.createElement("div");
+      div.id = "ui-datepicker-div";
+      div.className = "ui-datepicker ui-widget";
+      document.body.appendChild(div);
+      div.addEventListener("click", function (e) {
+        e.preventDefault();
+        var el = e.target.closest("[data-handler]");
+        if (!el) return;
+        var h = el.getAttribute("data-handler");
+        if (h === "prev" || h === "next") {
+          m += h === "next" ? 1 : -1;
+          if (m < 0) { m = 11; y--; }
+          if (m > 11) { m = 0; y++; }
+          draw();
+        }
+        // selecting writes the month and year to the bound input and leaves the popup open
+        if (h === "selectDay") bound.value = names[m] + " " + y;
+      });
+      draw();
+    }
+  }
+  inputs.forEach(function (i) {
+    i.addEventListener("focus", function () { open(i); });
+    i.addEventListener("click", function () { open(i); });
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !stubborn) close(); });
+  document.addEventListener("mousedown", function (e) { if (div && !div.contains(e.target) && inputs.indexOf(e.target) < 0) close(); });
+  window.__popup = { open: function () { return !!div; }, bound: function () { return bound && bound.id; } };
+})();
+</script>
+</body></html>

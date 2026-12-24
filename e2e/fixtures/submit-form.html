@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>keys that would submit the form</title></head>
+<body>
+<h1>Apply</h1>
+<form id="f">
+  <label for="when">Appointment</label>
+  <input id="when" readonly value="15-06-2026" placeholder="DD-MM-YYYY" autocomplete="off">
+  <label for="name">Name</label>
+  <input id="name" type="text">
+  <div id="cc" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="lb">
+    <span id="value" class="ng-value-label"></span>
+  </div>
+  <div id="panel" hidden>
+    <input id="search" type="text" role="searchbox" aria-label="Search" aria-controls="lb" autocomplete="off">
+    <ul id="lb" role="listbox" hidden>
+      <li role="option" id="o-in" class="ng-option" hidden>India</li>
+      <li role="option" id="o-uk" class="ng-option" hidden>United Kingdom</li>
+    </ul>
+  </div>
+  <button type="submit" id="go">Apply</button>
+</form>
+<p id="submits">0</p>
+<script>
+// Implicit submission as a browser does it: Enter in a text input of a form with a submit button submits unless the page handled the key.
+// The date picker and the search input below do not handle Enter that way, which is the page bug under test.
+// keyLog holds isTrusted of every keydown received (`trustedForTest` lets jsdom tests stand in for a debugger key).
+var keyLog = window.keyLog = [];
+document.addEventListener("keydown", function (e) { keyLog.push(e.isTrusted || e.trustedForTest === true); }, true);
+var form = document.getElementById("f"), submits = 0;
+form.addEventListener("submit", function (e) {
+  e.preventDefault();
+  submits++;
+  document.getElementById("submits").textContent = String(submits);
+});
+document.addEventListener("keydown", function (e) {
+  var t = e.target;
+  if (e.key === "Enter" && !e.defaultPrevented && t.tagName === "INPUT" && t.form === form) form.requestSubmit();
+});
+
+// keyboard date picker: Enter opens, PageUp/PageDown move a month, arrows move a day, Enter commits
+(function () {
+  var input = document.getElementById("when"), open = false, f = new Date(2026, 5, 15);
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  input.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      if (open) input.value = pad(f.getDate()) + "-" + pad(f.getMonth() + 1) + "-" + f.getFullYear();
+      open = !open;
+    } else if (open && e.key === "PageDown") f = new Date(f.getFullYear(), f.getMonth() + 1, f.getDate());
+    else if (open && e.key === "PageUp") f = new Date(f.getFullYear(), f.getMonth() - 1, f.getDate());
+    else if (open && e.key === "ArrowRight") f = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1);
+    else if (open && e.key === "ArrowLeft") f = new Date(f.getFullYear(), f.getMonth(), f.getDate() - 1);
+    // the picker state shows in the DOM, as aria-expanded and a cursor attribute do on real pickers
+    input.setAttribute("aria-expanded", String(open));
+    input.setAttribute("data-cursor", f.toISOString());
+  });
+})();
+
+// ng-select like dropdown: opens on keys only, options ignore the mouse
+var box = document.getElementById("cc"), panel = document.getElementById("panel");
+var search = document.getElementById("search"), value = document.getElementById("value");
+var lb = document.getElementById("lb"), items = [].slice.call(document.querySelectorAll("#lb li")), marked = 0;
+function shown() { return items.filter(function (li) { return !li.hidden; }); }
+function mark(i) {
+  var list = shown();
+  items.forEach(function (li) { li.classList.remove("ng-option-marked"); });
+  marked = Math.max(0, Math.min(i, list.length - 1));
+  if (!list.length) { search.removeAttribute("aria-activedescendant"); return; }
+  list[marked].classList.add("ng-option-marked");
+  search.setAttribute("aria-activedescendant", list[marked].id);
+}
+function openBox() { panel.hidden = false; lb.hidden = false; box.setAttribute("aria-expanded", "true"); items.forEach(function (li) { li.hidden = false; }); mark(0); search.focus(); }
+function closeBox() { panel.hidden = true; lb.hidden = true; items.forEach(function (li) { li.hidden = true; }); box.setAttribute("aria-expanded", "false"); box.focus(); }
+box.addEventListener("keydown", function (e) {
+  if (e.key === "Enter" || e.key === "ArrowDown" || e.key === " ") { e.preventDefault(); openBox(); }
+});
+search.addEventListener("keydown", function (e) {
+  if (e.key === "ArrowDown") { e.preventDefault(); mark(marked + 1); }
+  if (e.key === "ArrowUp") { e.preventDefault(); mark(marked - 1); }
+  if (e.key === "Enter") {
+    var li = shown()[marked];
+    if (li) { value.textContent = li.textContent; closeBox(); }
+  }
+});
+</script>
+</body></html>

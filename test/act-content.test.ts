@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  NOT_CLICKABLE, STALE_REF, clickEl, fillEl, findOption, focusEl, isSubmitControl, markEl, optionCenter, pointerClick, probe, readBack, readChoice, selectOption,
+  NOT_CLICKABLE, STALE_REF, clickEl, fillEl, findOption, focusEl, isSubmitControl, markEl, optionCenter, optionState, pointerClick, probe, readBack, readChoice, selectOption,
   setChecked, unmarkEl, uploadEl,
 } from "../src/extension/content/act.js";
 import { createRefState, refFor } from "../src/extension/content/dom.js";
@@ -302,7 +302,7 @@ describe("error strings carry no page-derived tag names", () => {
   });
 });
 
-type Found = { ref: string } | { found: false; count: number; searchable?: string } | { error: string };
+type Found = { ref: string } | { found: false; count: number; popup: boolean; searchable?: string } | { error: string };
 const find = (state: ReturnType<typeof setup>["state"], ref: string, option: string) => findOption(state, { ref, option }) as Found;
 const idOf = (state: ReturnType<typeof setup>["state"], r: Found): string | undefined =>
   "ref" in r ? findById(state, r.ref) : undefined;
@@ -341,12 +341,12 @@ describe("findOption", () => {
     expect(idOf(state, find(state, ref("#t"), "Typesc"))).toBe("c");
     const amb = find(state, ref("#t"), "Type") as { error: string };
     expect(amb.error).toBe("ambiguous: 2 options match");
-    expect(find(state, ref("#t"), "Script")).toEqual({ found: false, count: 4 });
+    expect(find(state, ref("#t"), "Script")).toMatchObject({ found: false, count: 4 });
   });
 
   it("does not prefix-match page text outside any popup", () => {
     const { state, ref } = setup(`<div id="t" role="combobox"></div><div>Python developer needed</div>`);
-    expect(find(state, ref("#t"), "Python")).toEqual({ found: false, count: 1 });
+    expect(find(state, ref("#t"), "Python")).toMatchObject({ found: false, count: 1 });
   });
 
   it("takes the first exact match after the trigger when several tie", () => {
@@ -365,7 +365,7 @@ describe("findOption", () => {
   it("reports searchable when the focused text input is the trigger itself", () => {
     const { state, ref } = setup(`<input id="t" role="combobox">`);
     document.querySelector<HTMLInputElement>("#t")!.focus();
-    expect(find(state, ref("#t"), "Anything")).toEqual({ found: false, count: 0, searchable: ref("#t") });
+    expect(find(state, ref("#t"), "Anything")).toMatchObject({ found: false, count: 0, searchable: ref("#t") });
   });
 
   it("reports searchable for a focused input inside the controlled popup", () => {
@@ -376,7 +376,7 @@ describe("findOption", () => {
 
   it("is not searchable without a focused text input", () => {
     const { state, ref } = setup(`<div id="t" role="combobox"></div>`);
-    expect(find(state, ref("#t"), "x")).toEqual({ found: false, count: 0 });
+    expect(find(state, ref("#t"), "x")).toMatchObject({ found: false, count: 0 });
   });
 
   it("fails on a stale ref and an empty option", () => {
@@ -451,6 +451,21 @@ describe("readChoice", () => {
   it("true when the popup closed and the text changed to include the option", () => {
     const { state, ref } = setup(`<div id="t" aria-expanded="false">Cat: Development &amp; IT</div>`);
     expect(choice(state, { ref: ref("#t"), option: "Development & IT", before: "Select" }).verified).toBe(true);
+  });
+
+  it("true when the trigger shows a distinctive part of the option that it did not show before", () => {
+    const { state, ref } = setup(`<input id="t" value="+91"><input id="u" value="India"><input id="v" value="+44"><input id="w" value="+1">`);
+    const opt = "India (+91)";
+    expect(choice(state, { ref: ref("#t"), option: opt, before: "" }).verified).toBe(true);
+    expect(choice(state, { ref: ref("#u"), option: opt, before: "Select" }).verified).toBe(true);
+    expect(choice(state, { ref: ref("#v"), option: opt, before: "+44" }).verified).toBe(false);
+    expect(choice(state, { ref: ref("#w"), option: opt, before: "+1" }).verified).toBe(false);
+    expect(choice(state, { ref: ref("#w"), option: opt, before: "Select" }).verified).toBe(false);
+  });
+
+  it("an option part that the trigger already showed before proves nothing", () => {
+    const { state, ref } = setup(`<input id="t" value="+91 India">`);
+    expect(choice(state, { ref: ref("#t"), option: "India (+91)", before: "India +91" }).verified).toBe(false);
   });
 
   it("false when nothing changed, or the popup is still open", () => {
@@ -566,19 +581,19 @@ describe("custom dropdown fixture", () => {
   it("does not click a page button when the dropdown did not open", () => {
     const { state, ref } = marketplace(false);
     pointerClick(state, { ref: ref("#t"), open: true });
-    expect(find(state, ref("#t"), "Cancel")).toEqual({ found: false, count: 0 });
+    expect(find(state, ref("#t"), "Cancel")).toMatchObject({ found: false, count: 0 });
   });
 
   it("never offers buttons without an open snapshot", () => {
     const { state, ref } = marketplace(false);
-    expect(find(state, ref("#t"), "Cancel")).toEqual({ found: false, count: 0 });
+    expect(find(state, ref("#t"), "Cancel")).toMatchObject({ found: false, count: 0 });
   });
 
   it("does not offer a pre-existing focused input as searchable", () => {
     const { state, ref } = setup(`<div id="t" role="combobox"></div><input id="q">`);
     pointerClick(state, { ref: ref("#t"), open: true });
     document.querySelector<HTMLInputElement>("#q")!.focus();
-    expect(find(state, ref("#t"), "x")).toEqual({ found: false, count: 0 });
+    expect(find(state, ref("#t"), "x")).toMatchObject({ found: false, count: 0 });
   });
 
   it("fails as ambiguous on two exact fallback hits instead of guessing", () => {
@@ -656,5 +671,56 @@ describe("verify after re-render", () => {
     expect(readBack(state, { ref: ref("#g"), value: "2134" })).toMatchObject({ stuck: false });
     expect(readBack(state, { ref: ref("#g"), value: "02134" })).toMatchObject({ stuck: true });
     expect(readBack(state, { ref: ref("#h"), value: "1234567890123457" })).toMatchObject({ stuck: false });
+  });
+});
+
+describe("optionState", () => {
+  const list = `<div id="t" role="combobox" aria-controls="lb"></div><input id="q"><ul id="lb" role="listbox"><li id="a" role="option">A</li><li id="b" role="option" class="x-marked">B</li><li id="c" role="option" aria-selected="true">C</li></ul>`;
+
+  it("reports highlight by class, selection by aria-selected, and the focused search input of the popup as owner", () => {
+    const { state, ref } = setup(`<div id="t" role="combobox" aria-controls="lb"></div><input id="q" aria-controls="lb"><ul id="lb" role="listbox"><li id="a" role="option">A</li><li id="b" role="option" class="x-marked">B</li><li id="c" role="option" aria-selected="true">C</li></ul>`);
+    document.querySelector<HTMLInputElement>("#q")!.focus();
+    expect(optionState(state, { ref: ref("#a") })).toEqual({ live: true, selected: false, highlighted: false, owner: ref("#q") });
+    expect(optionState(state, { ref: ref("#b") })).toMatchObject({ highlighted: true, selected: false });
+    expect(optionState(state, { ref: ref("#c") })).toMatchObject({ selected: true });
+  });
+
+  it("follows aria-activedescendant of the trigger and falls back to it as owner", () => {
+    const { state, ref } = setup(list);
+    document.querySelector("#t")!.setAttribute("aria-activedescendant", "a");
+    expect(optionState(state, { ref: ref("#a") })).toEqual({ live: true, selected: false, highlighted: true, owner: ref("#t") });
+  });
+
+  it("never takes an unrelated focused field as owner: the trigger, else nobody", () => {
+    const { state, ref } = setup(list);
+    document.querySelector<HTMLInputElement>("#q")!.focus();
+    expect(optionState(state, { ref: ref("#a") })).toEqual({ live: true, selected: false, highlighted: false, owner: ref("#t") });
+    const bare = setup(`<input id="name"><ul role="listbox"><li id="a" role="option">A</li></ul>`);
+    document.querySelector<HTMLInputElement>("#name")!.focus();
+    expect(optionState(bare.state, { ref: bare.ref("#a") })).toEqual({ live: true, selected: false, highlighted: false });
+  });
+
+  it("takes an input inside the popup, or the combobox wrapping it, as owner", () => {
+    const inside = setup(`<input id="name"><div role="listbox"><input id="s"><li id="a" role="option">A</li></div>`);
+    document.querySelector<HTMLInputElement>("#name")!.focus();
+    expect(optionState(inside.state, { ref: inside.ref("#a") })).toMatchObject({ owner: inside.ref("#s") });
+    const wrapped = setup(`<div id="w" role="combobox" tabindex="0"><ul role="listbox"><li id="a" role="option">A</li></ul></div>`);
+    expect(optionState(wrapped.state, { ref: wrapped.ref("#a") })).toMatchObject({ owner: wrapped.ref("#w") });
+  });
+
+  it("is not live once the option is hidden or unknown, and never drives a multi-select", () => {
+    const { state, ref } = setup(`<ul role="listbox" aria-multiselectable="true"><li id="a" role="option">A</li><li id="b" role="option" hidden>B</li></ul>`);
+    expect(optionState(state, { ref: ref("#a") })).toMatchObject({ live: true, selected: true });
+    expect(optionState(state, { ref: ref("#b") })).toEqual({ live: false, selected: false, highlighted: false });
+    expect(optionState(state, { ref: "e404" })).toEqual({ live: false, selected: false, highlighted: false });
+  });
+
+  it("clickEl marks a listbox option and findOption reports whether a popup shows", () => {
+    const { state, ref } = setup(list + `<button id="x">X</button>`);
+    expect(clickEl(state, { ref: ref("#a") })).toEqual({ clicked: true, isSubmit: false, option: true });
+    expect(clickEl(state, { ref: ref("#x") })).toEqual({ clicked: true, isSubmit: false });
+    expect(findOption(state, { ref: ref("#t"), option: "nope" })).toMatchObject({ found: false, popup: true });
+    document.querySelector("#lb")!.setAttribute("hidden", "");
+    expect(findOption(state, { ref: ref("#t"), option: "nope" })).toMatchObject({ found: false, popup: false });
   });
 });

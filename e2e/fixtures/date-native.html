@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>native dates</title></head>
+<body>
+<label for="d">Start date</label>
+<input id="d" type="date">
+<label for="mo">Billing month</label>
+<input id="mo" type="month">
+<pre id="log"></pre>
+<script>
+["d", "mo"].forEach(function (id) {
+  var el = document.getElementById(id);
+  ["input", "change"].forEach(function (type) {
+    el.addEventListener(type, function () { document.getElementById("log").textContent += id + ":" + type + ";"; });
+  });
+});
+</script>
+</body></html>

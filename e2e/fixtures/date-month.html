@@ -1,0 +1,35 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>month picker</title></head>
+<body>
+<label for="doj">Date of Joining</label>
+<input id="doj" readonly value="August 2026" autocomplete="off">
+<div id="cal" class="datepicker" hidden>
+  <button type="button" id="prev" aria-label="Previous year">&lt;</button>
+  <span id="title"></span>
+  <button type="button" id="next" aria-label="Next year">&gt;</button>
+  <div id="months"></div>
+</div>
+<script>
+(function () {
+  var names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  var input = document.getElementById("doj");
+  var cal = document.getElementById("cal");
+  var y = 2026;
+  function render() {
+    document.getElementById("title").textContent = String(y);
+    var box = document.getElementById("months");
+    box.innerHTML = "";
+    names.forEach(function (name) {
+      var s = document.createElement("span");
+      s.className = "month";
+      s.textContent = name.slice(0, 3);
+      s.addEventListener("click", function () { input.value = name + " " + y; cal.hidden = true; });
+      box.appendChild(s);
+    });
+  }
+  document.getElementById("prev").addEventListener("click", function () { y--; render(); });
+  document.getElementById("next").addEventListener("click", function () { y++; render(); });
+  input.addEventListener("click", function () { cal.hidden = false; render(); });
+})();
+</script>
+</body></html>

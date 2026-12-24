@@ -700,6 +700,9 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       case "select":
         r = await call(t, "select", { ref: s.ref, option: s.option }, ACT_TIMEOUT_MS);
         break;
+      case "date":
+        r = await call(t, "date", { ref: s.ref, value: s.value }, ACT_TIMEOUT_MS);
+        break;
       case "check":
         r = await call(t, "check", { ref: s.ref, on: s.on }, ACT_TIMEOUT_MS);
         break;
@@ -738,7 +741,7 @@ export function createVerbs(bridge: Driver, opts: VerbsOptions = {}): Verbs {
       for (const [i, s] of steps.entries()) {
         try {
           const { via, unverified, note: reason } = await runStep(t, s, waitMs);
-          out.push(`ok ${stepLabel(s)}${via ? ` via ${via}` : ""}${unverified ? ` unverified${reason ? ` (${reason})` : ""}` : ""}`);
+          out.push(`ok ${stepLabel(s)}${via ? ` via ${via}` : ""}${unverified ? " unverified" : ""}${reason ? ` (${reason})` : ""}`);
         } catch (e) {
           out.push(`FAIL ${stepLabel(s)}: ${msg(e)}`);
           // reason: the thrown message may echo a typed value, so the history keeps only the step label

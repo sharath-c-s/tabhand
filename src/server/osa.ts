@@ -354,6 +354,7 @@ export function createSafari(opts: SafariOptions = {}): SafariDriver {
       case "tab_ungroup":
         throw new Error(GROUPS_NOT_SUPPORTED);
       case "press":
+      case "date":
       case "upload":
       case "screenshot":
       case "observe":

@@ -1,5 +1,6 @@
-import { isPassword, isVisible, labelFor, refFor, resolveRef, roleOf } from "./dom.js";
+import { hasSize, isPassword, isVisible, labelFor, refFor, resolveRef, roleOf, visibleLabel } from "./dom.js";
 import type { RefState } from "./dom.js";
+import { inCalendar } from "./calendar.js";
 
 /** Expected failures come back as `{ error }` so they survive executeScript's result marshalling. */
 export interface Failure {
@@ -221,6 +222,158 @@ export function readBack(state: RefState, a: { ref: string; value: string; blur?
   return { stuck, actual };
 }
 
+export interface DateInfo {
+  /** A native date or month input, which takes an ISO value. */
+  native: boolean;
+  type: string;
+  readOnly: boolean;
+  disabled: boolean;
+  value: string;
+  placeholder: string;
+}
+
+export function dateInfo(state: RefState, a: { ref: string }): DateInfo | Failure {
+  const el = target(state, a.ref);
+  if (isFailure(el)) return el;
+  if (isPassword(state, el)) return fail("refusing to fill a password field");
+  if (!(el instanceof HTMLInputElement)) return fail("element is not a date field");
+  const input = el;
+  return {
+    native: input.type === "date" || input.type === "month",
+    type: input.type,
+    readOnly: input.readOnly,
+    disabled: input.disabled,
+    value: input.value,
+    placeholder: input.getAttribute("placeholder") ?? input.getAttribute("aria-label") ?? "",
+  };
+}
+
+/** Writes `value` with the native setter and input, change and blur events; `force` lifts the read-only flag for the write only. Returns what the field shows after. */
+export async function dateSet(state: RefState, a: { ref: string; value: string; force?: boolean }): Promise<{ actual: string } | Failure> {
+  const el = target(state, a.ref);
+  if (isFailure(el)) return el;
+  if (!(el instanceof HTMLInputElement) || isPassword(state, el)) return fail("element is not a date field");
+  if (el.disabled) return fail("field is disabled");
+  if (el.readOnly && !a.force) return fail("field is read-only");
+  const was = el.readOnly;
+  el.readOnly = false;
+  el.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, a.value);
+  fire(el, ["input", "change"]);
+  el.blur();
+  el.readOnly = was;
+  await waitForRender();
+  return { actual: el.value };
+}
+
+/** Is the focused element the field of `ref` or inside an open calendar? Trusted Enter goes only there. */
+export function isFocusInFieldOrCalendar(state: RefState, a: { ref: string }): { ok: boolean } | Failure {
+  const el = target(state, a.ref);
+  if (isFailure(el)) return el;
+  const active = el.ownerDocument.activeElement;
+  return { ok: !!active && (active === el || inCalendar(active)) };
+}
+
+export interface KeyArgs {
+  key: string;
+  code: string;
+  vk: number;
+  /** Fires `keypress` after `keydown` (printable keys and Enter). */
+  printable: boolean;
+}
+
+/** The focused element, through open shadow roots. */
+function deepActive(): Element | null {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
+
+/**
+ * Dispatches keydown, keypress (printable keys and Enter) and keyup on the focused element as untrusted events: they reach pages in background tabs, where debugger keys do not.
+ * `effect` is true when the page visibly reacted: a handler cancelled the key, the DOM changed, the focus moved or the field value changed.
+ */
+export function dispatchSyntheticKey(a: KeyArgs): { effect: boolean } {
+  const el = deepActive() ?? document.body;
+  if (!el) return { effect: false };
+  // records are read synchronously: a microtask checkpoint would deliver them to the (empty) callback first
+  const watch = new MutationObserver(() => undefined);
+  watch.observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+  const was = (el as HTMLInputElement).value;
+  const init = { key: a.key, code: a.code, keyCode: a.vk, which: a.vk, bubbles: true, cancelable: true, composed: true };
+  const send = (type: string): boolean => {
+    const e = new KeyboardEvent(type, init);
+    for (const p of ["keyCode", "which"] as const) if (e[p] !== a.vk) Object.defineProperty(e, p, { get: () => a.vk });
+    return el.dispatchEvent(e);
+  };
+  const free = send("keydown");
+  if (free && a.printable) send("keypress");
+  send("keyup");
+  const effect = !free || watch.takeRecords().length > 0 || deepActive() !== el || (el as HTMLInputElement).value !== was;
+  watch.disconnect();
+  return { effect };
+}
+
+const GUARD_MAX_MS = 10_000;
+
+let guard: { count: number; live: boolean; stop: (e: Event) => void; release: () => void } | undefined;
+
+/**
+ * `on` blocks every form submit of the window (capture phase) until `off`, which answers how many were blocked. Wrap trusted keys in it: Enter in a field can submit the form.
+ * The block lifts by itself after 10 s and on pagehide, so a lost `off` never leaves the page unable to submit; `off` still reports what was blocked.
+ */
+export function blockSubmits(a: { on: boolean }): { blocked: number } {
+  if (a.on) {
+    if (guard?.live) return { blocked: 0 };
+    const g: NonNullable<typeof guard> = {
+      count: 0,
+      live: true,
+      stop: (e: Event) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        g.count++;
+      },
+      release: () => {
+        if (!g.live) return;
+        g.live = false;
+        window.removeEventListener("submit", g.stop, true);
+        window.removeEventListener("pagehide", g.release);
+        clearTimeout(timer);
+      },
+    };
+    const timer = setTimeout(g.release, GUARD_MAX_MS);
+    window.addEventListener("submit", g.stop, true);
+    window.addEventListener("pagehide", g.release);
+    guard = g;
+    return { blocked: 0 };
+  }
+  if (!guard) return { blocked: 0 };
+  guard.release();
+  const blocked = guard.count;
+  guard = undefined;
+  return { blocked };
+}
+
+let watch: { obs: MutationObserver; seen: number; active: Element | null; value: string | undefined } | undefined;
+
+/** `on` starts counting page changes; `off` answers whether anything changed since: DOM mutations (also those that land after a delay), focus, or the focused field's value. */
+export function watchPage(a: { on: boolean }): { changed: boolean } {
+  if (a.on) {
+    watch?.obs.disconnect();
+    const w = { obs: new MutationObserver((r) => void (w.seen += r.length)), seen: 0, active: deepActive(), value: (deepActive() as HTMLInputElement | null)?.value };
+    w.obs.observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+    watch = w;
+    return { changed: false };
+  }
+  if (!watch) return { changed: false };
+  const w = watch;
+  watch = undefined;
+  w.seen += w.obs.takeRecords().length;
+  w.obs.disconnect();
+  const now = deepActive();
+  return { changed: w.seen > 0 || now !== w.active || (now as HTMLInputElement | null)?.value !== w.value };
+}
+
 export function selectOption(state: RefState, a: { ref: string; option: string }): { value: string; text: string } | Failure {
   const el = target(state, a.ref);
   if (isFailure(el)) return el;
@@ -316,7 +469,7 @@ function typeTarget(state: RefState, trigger: Element, controlled: Element[]): s
   return ours ? refFor(state, active) : undefined;
 }
 
-export type FindResult = { ref: string; shown: number } | { found: false; count: number; searchable?: string } | Failure;
+export type FindResult = { ref: string; shown: number } | { found: false; count: number; popup: boolean; searchable?: string } | Failure;
 
 /** Finds the option of an open dropdown by text; reports a focused text input when the options may appear only after typing. */
 export function findOption(state: RefState, a: { ref: string; option: string }): FindResult {
@@ -342,7 +495,29 @@ export function findOption(state: RefState, a: { ref: string; option: string }):
     return pick ? hit(pick) : fail(`ambiguous: ${found.hits.length} options match`);
   }
   const searchable = typeTarget(state, trigger, controlled);
-  return { found: false, count: pool.length, ...(searchable ? { searchable } : {}) };
+  const popup = [...trigger.ownerDocument.querySelectorAll(POPUP)].some(isVisible);
+  return { found: false, count: pool.length, popup, ...(searchable ? { searchable } : {}) };
+}
+
+const HIGHLIGHT_CLASS = /highlight|marked|focus|\bactive\b/i;
+
+const ariaIds = (e: Element): string[] => [e.getAttribute("aria-controls"), e.getAttribute("aria-owns")].flatMap((v) => (v ? v.split(/\s+/) : []));
+
+/** Where the keyboard cursor of a listbox option stands: `live` while shown, `selected` once chosen (multi-select counts as chosen, never driven by keys), `highlighted` when it is the active descendant or carries a highlight class. `owner` is the element to send keys to: only one tied to the option's popup (its search input, an input inside it, the element linked by aria-controls or aria-owns, the wrapping combobox), never an unrelated focused field. */
+export function optionState(state: RefState, a: { ref: string }): { live: boolean; selected: boolean; highlighted: boolean; owner?: string } {
+  const opt = resolveRef(state, a.ref);
+  if (!opt?.isConnected || !isVisible(opt)) return { live: false, selected: false, highlighted: false };
+  const doc = opt.ownerDocument;
+  const popup = opt.closest(POPUP);
+  const linkedTo = popup?.id ? [...doc.querySelectorAll("[aria-controls], [aria-owns]")].filter((e) => ariaIds(e).includes(popup.id)) : [];
+  const wrapper = popup?.closest("[role=combobox]") ?? undefined;
+  const inside = popup ? [...popup.querySelectorAll("input, textarea")].filter((e) => isTextControl(e) && isVisible(e)) : [];
+  const active = doc.activeElement;
+  const tied = !!active && (linkedTo.includes(active) || active === wrapper || !!popup?.contains(active));
+  const owner = tied ? active : (linkedTo.find(isTextControl) ?? inside[0] ?? linkedTo[0] ?? wrapper);
+  const highlighted = [owner, ...linkedTo].some((e) => !!opt.id && e?.getAttribute("aria-activedescendant") === opt.id) || HIGHLIGHT_CLASS.test(opt.getAttribute("class") ?? "");
+  const selected = opt.getAttribute("aria-selected") === "true" || opt.getAttribute("aria-checked") === "true" || !!opt.closest("[aria-multiselectable=true]");
+  return { live: true, selected, highlighted, ...(owner ? { owner: refFor(state, owner) } : {}) };
 }
 
 const POINTER_TYPES = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
@@ -426,16 +601,20 @@ export function readChoice(state: RefState, a: ChoiceArgs): { verified: boolean;
     return done(shownCount(el, opt, want) > (a.shown ?? 0));
   }
   if (is(now)) return done(true);
-  return done(!isExpanded(el) && a.before !== undefined && now !== norm(a.before ?? "") && now.toLowerCase().includes(want));
+  if (isExpanded(el) || a.before === undefined || now === norm(a.before)) return done(false);
+  // a trigger may show only a part of the option ("+91" for "India (+91)"): the bracketed part or the text before it, new since the pick
+  const was = norm(a.before).toLowerCase();
+  const parts = [/\(([^)]+)\)/.exec(want)?.[1], want.replace(/\s*\(.*$/, "")].map((p) => norm(p ?? "").toLowerCase()).filter((p) => p.length > 1 && p !== want);
+  return done(now.toLowerCase().includes(want) || parts.some((p) => now.toLowerCase().includes(p) && !was.includes(p)));
 }
 
 const isChecked = (el: Element): boolean =>
-  el instanceof HTMLInputElement ? el.checked : el.getAttribute("aria-checked") === "true";
+  el instanceof HTMLInputElement ? el.checked : el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true";
 
 function applyChecked(state: RefState, a: { ref: string; on: boolean }): { el: Element; key: Identity } | Failure {
   const el = target(state, a.ref);
   if (isFailure(el)) return el;
-  const role = el.getAttribute("role") ?? "";
+  const role = roleOf(el);
   const nativeType = el instanceof HTMLInputElement ? el.type : "";
   const native = nativeType === "checkbox" || nativeType === "radio";
   if (!native && !["checkbox", "switch", "radio"].includes(role)) return fail(`element is not a checkbox, radio or switch`);
@@ -443,7 +622,8 @@ function applyChecked(state: RefState, a: { ref: string; on: boolean }): { el: E
   const key = identify(el);
   if (isChecked(el) !== a.on) {
     if (!a.on && (role === "radio" || nativeType === "radio")) return fail("a radio button cannot be unchecked; check another one in its group");
-    (el as HTMLElement).click();
+    // a hidden input is toggled through its visible label, as a user would
+    (((!hasSize(el) && visibleLabel(el)) || el) as HTMLElement).click();
   }
   return { el, key };
 }
@@ -473,14 +653,14 @@ export function isSubmitControl(el: Element): boolean {
   return false;
 }
 
-export function clickEl(state: RefState, a: { ref: string }): { clicked: true; isSubmit: boolean } | Failure {
+export function clickEl(state: RefState, a: { ref: string }): { clicked: true; isSubmit: boolean; option?: true } | Failure {
   const el = target(state, a.ref);
   if (isFailure(el)) return el;
   if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return fail("element is disabled");
   const isSubmit = isSubmitControl(el);
   (el as HTMLElement).scrollIntoView?.({ block: "center" });
   (el as HTMLElement).click();
-  return { clicked: true, isSubmit };
+  return { clicked: true, isSubmit, ...(el.getAttribute("role") === "option" && el.closest("[role=listbox]") ? { option: true as const } : {}) };
 }
 
 const isFileInput = (n: unknown): n is HTMLInputElement => n instanceof HTMLInputElement && n.type === "file";
